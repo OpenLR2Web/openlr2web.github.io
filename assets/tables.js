@@ -1,33 +1,82 @@
 const controls = document.querySelector('.controls');
 const query = document.querySelector('#query');
 const mode = document.querySelector('#mode');
+const category = document.querySelector('#category');
 const count = document.querySelector('#count');
 const empty = document.querySelector('.empty');
 const headings = document.querySelector('.column-labels');
-const rows = [...document.querySelectorAll('.entry')];
+const list = document.querySelector('.entries');
+let tables = [];
 
+function safeHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch { return null; }
+}
+function addText(parent, tag, className, value) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.textContent = value;
+  parent.append(node);
+  return node;
+}
+function renderTable(table) {
+  const row = document.createElement('li');
+  row.className = 'entry';
+  row.dataset.name = table.name.toLocaleLowerCase();
+  row.dataset.mode = table.mode;
+  row.dataset.category = table.category;
+  const name = document.createElement('div'); name.className = 'entry-name';
+  addText(name, 'h3', '', table.name);
+  if (table.symbol) addText(name, 'span', 'symbol', `Symbol: ${table.symbol}`);
+  row.append(name);
+  const preservation = document.createElement('div');
+  addText(preservation, 'span', `mode ${table.mode}`, table.mode === 'archive' ? 'Archive' : 'Mirror');
+  addText(preservation, 'span', 'cadence', table.mode === 'archive' ? 'One-time snapshot' : 'Weekly refresh');
+  row.append(preservation);
+  const status = document.createElement('div');
+  addText(status, 'span', 'entry-status', table.status === 'available' ? (table.mode === 'archive' ? 'Archived snapshot' : 'Mirrored') : 'Original source');
+  if (table.classification) addText(status, 'span', 'cadence', table.classification);
+  row.append(status);
+  const action = document.createElement('div'); action.className = 'entry-action';
+  const url = safeHttpUrl(table.useUrl || table.sourceUrl);
+  if (url) {
+    const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    link.textContent = table.status === 'available' && table.useUrl?.startsWith('/') ? 'Open mirror' : 'Open source';
+    action.append(link);
+  } else action.textContent = 'Source link unavailable';
+  row.append(action);
+  return row;
+}
 function applyFilters() {
-  const search = query.value.trim().toLowerCase();
+  const search = query.value.trim().toLocaleLowerCase();
   let visible = 0;
-  for (const row of rows) {
-    const matchesName = row.dataset.name.toLowerCase().includes(search);
+  for (const row of list.children) {
+    const matchesName = row.dataset.name.includes(search);
     const matchesMode = mode.value === 'all' || row.dataset.mode === mode.value;
-    row.hidden = !(matchesName && matchesMode);
-    if (!row.hidden) visible += 1;
+    const matchesCategory = category.value === 'all' || row.dataset.category === category.value;
+    row.hidden = !(matchesName && matchesMode && matchesCategory);
+    if (!row.hidden) visible++;
   }
-  count.textContent = `${visible} of ${rows.length} demo tables`;
+  count.textContent = `${visible} of ${tables.length} tables`;
   headings.hidden = visible === 0;
   empty.hidden = visible !== 0;
 }
-
+function setup(tablesData) {
+  tables = tablesData;
+  const categories = [...new Set(tables.map(t => t.category).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+  for (const value of categories) { const opt = document.createElement('option'); opt.value = value; opt.textContent = value; category.append(opt); }
+  const fragment = document.createDocumentFragment();
+  for (const table of tables) fragment.append(renderTable(table));
+  list.replaceChildren(fragment);
+  applyFilters(); controls.hidden = false; count.hidden = false;
+}
 query.addEventListener('input', applyFilters);
 mode.addEventListener('change', applyFilters);
-document.querySelector('#reset').addEventListener('click', () => {
-  query.value = '';
-  mode.value = 'all';
-  applyFilters();
-  query.focus();
-});
-applyFilters();
-controls.hidden = false;
-count.hidden = false;
+category.addEventListener('change', applyFilters);
+document.querySelector('#reset').addEventListener('click', () => { query.value = ''; mode.value = 'all'; category.value = 'all'; applyFilters(); query.focus(); });
+fetch('/tables/catalog.json', {cache:'no-cache'})
+  .then(response => { if (!response.ok) throw new Error(`Catalog request failed (${response.status})`); return response.json(); })
+  .then(data => { if (data.schemaVersion !== 1 || !Array.isArray(data.tables)) throw new Error('Unsupported catalog format'); setup(data.tables); })
+  .catch(error => { count.hidden = false; count.textContent = `Catalog could not be loaded: ${error.message}`; empty.hidden = false; headings.hidden = true; });
