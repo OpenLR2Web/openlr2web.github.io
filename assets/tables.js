@@ -14,6 +14,9 @@ let tables = [];
 function classificationGroup(value) {
   if (value === 'Personal') return 'personal';
   if (value === 'Self-made Chart Only') return 'self-made';
+  if (value === 'General') return 'general';
+  if (value === 'Chart Event') return 'chart-event';
+  if (value === 'BMS Event') return 'bms-event';
   return 'others';
 }
 
@@ -97,7 +100,7 @@ category.addEventListener('change', applyFilters);
 classificationToggles.forEach(input => input.addEventListener('change', applyFilters));
 document.querySelector('#reset').addEventListener('click', () => {
   query.value = ''; mode.value = 'all'; category.value = 'all';
-  classificationToggles.forEach(input => { input.checked = false; });
+  classificationToggles.forEach(input => { input.checked = input.defaultChecked; });
   applyFilters(); query.focus();
 });
 fetch('/tables/catalog.json', {cache:'no-cache'})

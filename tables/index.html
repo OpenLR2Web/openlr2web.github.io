@@ -23,7 +23,7 @@
     <section class="catalog" aria-labelledby="catalog-title">
       <h2 id="catalog-title">Table catalog</h2>
       <p class="catalog-note">Browse the DARKSABUN list. Archive and mirror labels describe preservation policy. Local metadata is available where a standard table endpoint was reachable and not expressly blocked; other entries link to the original source.</p>
-      <p class="catalog-note">Personal, Self-made chart, and Others classifications are hidden until enabled. Choose one or more categories to reveal their tables.</p>
+      <p class="catalog-note">General, Chart Event, and BMS Event are shown by default. Personal, Self-made chart, and Others are hidden until enabled; choose categories to reveal their tables.</p>
       <div class="controls" hidden>
         <div class="search-field"><label for="query">Search tables</label><input id="query" type="search" placeholder="Search by table name"></div>
         <div><label for="mode">Preservation type</label><select id="mode">
@@ -33,10 +33,13 @@
         <button class="button reset-filters" type="button" id="reset">Reset filters</button>
       </div>
       <fieldset class="classification-filters" hidden>
-        <legend>Table classifications <span class="filter-hint">(hidden by default)</span></legend>
+        <legend>Table classifications <span class="filter-hint">(Personal, Self-made chart, and Others hidden by default)</span></legend>
+        <label class="classification-option"><input type="checkbox" value="general" checked><span><strong>General</strong><small>Registry label: General (visible by default)</small></span></label>
+        <label class="classification-option"><input type="checkbox" value="chart-event" checked><span><strong>Chart Event</strong><small>Registry label: Chart Event (visible by default)</small></span></label>
+        <label class="classification-option"><input type="checkbox" value="bms-event" checked><span><strong>BMS Event</strong><small>Registry label: BMS Event (visible by default)</small></span></label>
         <label class="classification-option"><input type="checkbox" value="personal"><span><strong>Personal</strong><small>Registry label: Personal</small></span></label>
         <label class="classification-option"><input type="checkbox" value="self-made"><span><strong>Self-made chart</strong><small>Registry label: Self-made Chart Only</small></span></label>
-        <label class="classification-option"><input type="checkbox" value="others"><span><strong>Others</strong><small>General, Chart Event, BMS Event, Uploader, and other non-Personal/non-self-made labels</small></span></label>
+        <label class="classification-option"><input type="checkbox" value="others"><span><strong>Others</strong><small>Registry label: Uploader; also any unknown future classification</small></span></label>
       </fieldset>
       <p id="count" role="status" hidden></p>
       <div class="column-labels" aria-hidden="true"><span>Table</span><span>Preservation</span><span>Status</span><span>Use</span></div>
