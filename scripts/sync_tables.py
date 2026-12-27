@@ -245,6 +245,23 @@ def process(table,stamp):
         atomic_bytes(folder/source_header_name,hb)
         local_header=localize_header(header,key,data_name)
         atomic_json(folder/'header.json',local_header)
+        # Keep only the active and immediately previous mirror pair. This bounds
+        # weekly hash-addressed growth while retaining a last-good fallback.
+        if table['mode']=='mirror':
+            old_data=table.get('dataLocalUrl')
+            old_snapshot=table.get('snapshotId')
+            table['previousDataLocalUrl']=old_data if old_data and old_data!=f'/tables/{table["id"]}/{data_name}' else None
+            keep_data={data_name}
+            if table['previousDataLocalUrl']:
+                keep_data.add(Path(table['previousDataLocalUrl']).name)
+            for path in folder.glob('data-*.json'):
+                if path.name not in keep_data: path.unlink()
+            keep_headers={source_header_name}
+            if old_snapshot: keep_headers.add(f'header-source-{old_snapshot}.json')
+            for path in folder.glob('header-source-*.json'):
+                if path.name not in keep_headers: path.unlink()
+        else:
+            table['previousDataLocalUrl']=None
         index=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="bmstable" content="/tables/{table['id']}/header.json"><title>{html.escape(table['name'])}</title></head><body><h1>{html.escape(table['name'])}</h1><p>Source: <a href="{html.escape(table['sourceUrl'],quote=True)}">{html.escape(table['sourceUrl'])}</a></p><p>Metadata mirror by OpenLR2 Web. No chart, audio, or other media is hosted here.</p></body></html>'''
         atomic_bytes(folder/'index.html',index.encode())
         changed=(previous['status']!='available' or previous['sourceHeaderUrl']!=header_url or previous['sourceDataUrl']!=data_url or previous['dataSha256']!=data_hash or previous['headerSha256']!=header_hash or previous['useUrl']!=f'/tables/{table["id"]}/' or previous['headerContentType']!=header_ct or previous['dataContentType']!=data_ct or previous['redistribution']!='source-page-checked-no-explicit-ban')

@@ -57,6 +57,27 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(table['useUrl'],'/tables/fixture/')
             self.assertEqual(data_path.read_bytes(),good_data)
 
+    def test_mirror_retention_keeps_current_and_previous_pair(self):
+        table={'id':'fixture','name':'Fixture','mode':'mirror','status':'available','sourceUrl':'https://tables.example/','sourceHeaderUrl':'https://tables.example/header.json'}
+        data_versions=[json.dumps([{'title':f'Synthetic {i}','md5':str(i)*32,'level':str(i)}]).encode() for i in range(3)]
+        def response_for(version):
+            raw_header=json.dumps({'name':'Fixture','data_url':'data.json'}).encode()
+            def request(url,kind,max_bytes,etag=None,last_modified=None):
+                if url.endswith('header.json'): return raw_header,200,{'Content-Type':'application/json'},url
+                return data_versions[version],200,{'Content-Type':'application/json'},url
+            return request
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync_tables,'ROOT',Path(tmp)), patch.object(sync_tables,'safe_target',side_effect=lambda x:x):
+            for i in range(3):
+                with patch.object(sync_tables,'request',side_effect=response_for(i)):
+                    sync_tables.process(table,f'2026-01-0{i+1}T00:00:00Z')
+            folder=Path(tmp)/'tables/fixture'
+            data_files=sorted(p.name for p in folder.glob('data-*.json'))
+            header_files=sorted(p.name for p in folder.glob('header-source-*.json'))
+            self.assertEqual(len(data_files),2)
+            self.assertEqual(len(header_files),2)
+            self.assertEqual(Path(table['dataLocalUrl']).name, data_files[-1])
+            self.assertEqual(Path(table['previousDataLocalUrl']).name, next(n for n in data_files if n != Path(table['dataLocalUrl']).name))
+
     def test_archive_is_immutable(self):
         table={'id':'archive','mode':'archive','archived':True}
         self.assertEqual(sync_tables.process(table,'now'),('archive','archived-immutable',False))

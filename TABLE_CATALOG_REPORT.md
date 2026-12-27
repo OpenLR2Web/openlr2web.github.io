@@ -31,9 +31,9 @@ Two archives remain unavailable: BMS削除曲難易度表 (404) and GENOCIDE新�
 
 The updater enforces public credential-free HTTP(S), public-address resolution, robots rules, per-host pacing, timeouts, retry budget, response caps (8 MB landing HTML, 256 KB header JSON, 16 MB data JSON), JSON/content-type/schema checks, and ETag/Last-Modified conditional requests. It uses no secrets. Successful snapshots use immutable data filenames and atomically replace the stable header last. Archive rows stop after first success. Failed mirror refreshes preserve the existing data/header and last success time. No commit is made when a repeat run detects no state or content change.
 
-The workflow schedule is Monday 03:00 UTC with `workflow_dispatch`. It uses the same workflow run to commit changed data and deploy the static Pages artifact, avoiding reliance on a push-triggered Pages build (GitHub says pushes made with `GITHUB_TOKEN` do not start Pages builds). Refresh permissions are only `contents: write`; deployment permissions are `contents: read`, `pages: write`, `id-token: write`. The workflow has a concurrency guard and no push trigger.
+The workflow schedule is Monday 03:00 UTC. Manual dispatch has `deploy-only` (default, publishes existing snapshots without fetching sources), `sample` (five eligible source rows), and `full` modes. It uses the same workflow run to commit changed data and deploy the static Pages artifact, avoiding reliance on a push-triggered Pages build (GitHub says pushes made with `GITHUB_TOKEN` do not start Pages builds). Refresh permissions are only `contents: write`; deployment permissions are `contents: read`, `pages: write`, `id-token: write`. The workflow has a concurrency guard and no push trigger.
 
-GitHub Pages must be configured to publish from **GitHub Actions** for the artifact deploy job to work. I have not changed the repository setting, pushed this implementation, or dispatched a deployment. Parent review/admin action is needed to switch the Pages source and authorize the first manual deployment.
+GitHub Pages must publish from **GitHub Actions** for the artifact deploy job to work. The initial manual dispatch is deploy-only so it publishes the already validated snapshots without refetching every source. A subsequent sample dispatch can exercise the refresh-and-deploy chain across five eligible rows.
 
 ## Verification
 
