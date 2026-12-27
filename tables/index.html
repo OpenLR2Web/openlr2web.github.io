@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111513">
+  <title>Difficulty tables · OpenLR2 Web</title>
+  <link rel="stylesheet" href="/assets/site.css">
+  <script defer src="/assets/tables.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top"><div class="wrap top-inner">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>OpenLR2 <span>Web</span></a>
+    <nav aria-label="Main"><a href="/">Home</a><a href="/tables/" aria-current="page">Tables</a><a href="/game/">Game</a></nav>
+  </div></header>
+  <main class="wrap" id="main">
+    <section class="page-intro">
+      <p class="eyebrow">Table catalog preview</p>
+      <h1>Difficulty tables</h1>
+      <p class="lede">Archives are one-time snapshots. Mirrors are intended to refresh weekly.</p>
+    </section>
+    <section class="catalog" aria-labelledby="catalog-title">
+      <h2 id="catalog-title">Demo catalog</h2>
+      <p class="catalog-note">These fictional entries show how the catalog will work.</p>
+      <div class="controls" hidden>
+        <div class="search-field"><label for="query">Search tables</label><input id="query" type="search" placeholder="Search by table name"></div>
+        <div><label for="mode">Preservation type</label><select id="mode">
+          <option value="all">All types</option><option value="archive">Archive</option><option value="mirror">Mirror</option>
+        </select></div>
+      </div>
+      <p id="count" role="status" hidden></p>
+      <div class="column-labels" aria-hidden="true"><span>Table</span><span>Preservation</span><span>Status</span><span>Use</span></div>
+      <ul class="entries" aria-label="Demo tables" role="list">
+          <li class="entry" data-mode="archive" data-name="Copper Steps">
+            <div class="entry-name"><h3>Copper Steps</h3><span class="demo">Demo</span></div>
+            <div><span class="mode archive">Archive</span><span class="cadence">One-time snapshot</span></div>
+            <span class="entry-status">Demo only</span><span class="entry-action">Link unavailable</span>
+          </li>
+          <li class="entry" data-mode="mirror" data-name="Glass Circuit">
+            <div class="entry-name"><h3>Glass Circuit</h3><span class="demo">Demo</span></div>
+            <div><span class="mode mirror">Mirror</span><span class="cadence">Weekly refresh</span></div>
+            <span class="entry-status">Demo only</span><span class="entry-action">Link unavailable</span>
+          </li>
+          <li class="entry" data-mode="archive" data-name="Night Index">
+            <div class="entry-name"><h3>Night Index</h3><span class="demo">Demo</span></div>
+            <div><span class="mode archive">Archive</span><span class="cadence">One-time snapshot</span></div>
+            <span class="entry-status">Demo only</span><span class="entry-action">Link unavailable</span>
+          </li>
+          <li class="entry" data-mode="mirror" data-name="Signal Garden">
+            <div class="entry-name"><h3>Signal Garden</h3><span class="demo">Demo</span></div>
+            <div><span class="mode mirror">Mirror</span><span class="cadence">Weekly refresh</span></div>
+            <span class="entry-status">Demo only</span><span class="entry-action">Link unavailable</span>
+          </li>
+      </ul>
+      <div class="empty" hidden><p>No demo tables match your filters.</p><button class="button" type="button" id="reset">Clear filters</button></div>
+    </section>
+  </main>
+  <footer class="wrap footer"><span>OpenLR2 Web</span><a href="https://github.com/OpenLR2Web/openlr2web.github.io">GitHub</a></footer>
+</body>
+</html>
