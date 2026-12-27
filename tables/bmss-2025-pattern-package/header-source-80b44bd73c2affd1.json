@@ -1,0 +1,14 @@
+{
+  "name": "BMSS 2025 Pattern Package",
+  "symbol": "+",
+  "level_order": [
+    "5KEYS",
+    "10KEYS",
+    "7KEYS",
+    "14KEYS"
+  ],
+  "folder_order": [
+    ""
+  ],
+  "data_url": "score.json"
+}

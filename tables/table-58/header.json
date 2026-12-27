@@ -1,0 +1,15 @@
+{
+  "name": "ギミック譜面案内所",
+  "symbol": "G",
+  "data_url": "data-d3f87db665013d17.json",
+  "level_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    "L",
+    "O",
+    "X"
+  ]
+}

@@ -10,8 +10,9 @@ let tables = [];
 
 function safeHttpUrl(value) {
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+    const url = new URL(value, window.location.href);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return value.startsWith('/') && !value.startsWith('//') ? `${url.pathname}${url.search}${url.hash}` : url.href;
   } catch { return null; }
 }
 function addText(parent, tag, className, value) {
@@ -36,14 +37,16 @@ function renderTable(table) {
   addText(preservation, 'span', 'cadence', table.mode === 'archive' ? 'One-time snapshot' : 'Weekly refresh');
   row.append(preservation);
   const status = document.createElement('div');
-  addText(status, 'span', 'entry-status', table.status === 'available' ? (table.mode === 'archive' ? 'Archived snapshot' : 'Mirrored') : 'Original source');
+  const statusLabel = table.status === 'available' ? (table.mode === 'archive' ? 'Archived snapshot' : 'Mirrored') : table.status === 'restricted' ? 'Source restricted' : table.status === 'unavailable' ? 'Source unavailable' : 'Original source';
+  addText(status, 'span', `entry-status status-${table.status}`, statusLabel);
+  if (table.lastError && table.status !== 'available') addText(status, 'span', 'cadence', table.lastError);
   if (table.classification) addText(status, 'span', 'cadence', table.classification);
   row.append(status);
   const action = document.createElement('div'); action.className = 'entry-action';
   const url = safeHttpUrl(table.useUrl || table.sourceUrl);
   if (url) {
     const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-    link.textContent = table.status === 'available' && table.useUrl?.startsWith('/') ? 'Open mirror' : 'Open source';
+    link.textContent = url.startsWith('/tables/') ? (table.mode === 'archive' ? 'Open snapshot' : 'Open mirror') : 'Open source';
     action.append(link);
   } else action.textContent = 'Source link unavailable';
   row.append(action);

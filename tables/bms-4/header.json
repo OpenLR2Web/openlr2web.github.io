@@ -1,0 +1,17 @@
+{
+  "name": "長尺BMS難易度表",
+  "symbol": "長",
+  "data_url": "data-abd2285d413cafc6.json",
+  "level_order": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    99
+  ]
+}

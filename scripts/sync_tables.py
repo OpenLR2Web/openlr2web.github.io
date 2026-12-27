@@ -1,105 +1,304 @@
 #!/usr/bin/env python3
-"""Conservative metadata-only mirror updater for the DARKSABUN table registry."""
+"""Fetch standard BMS table metadata only; never follows row URLs or downloads chart/media files."""
 from __future__ import annotations
-import argparse, datetime as dt, hashlib, json, os, re, sys, tempfile, time
+import argparse, concurrent.futures, datetime as dt, hashlib, html, html.parser, ipaddress
+import json, os, re, socket, sys, tempfile, threading, time
 from pathlib import Path
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+import urllib.robotparser
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'tables' / 'catalog.json'
-MAX_BYTES = 2_000_000
+MAX_HTML = 8_000_000
+MAX_HEADER = 256_000
+MAX_DATA = 16_000_000
+TIMEOUT = 18
 RETRIES = 2
-PAUSE_SECONDS = 1.0
-AGENT = 'OpenLR2Web-table-metadata/1.0 (+https://openlr2web.github.io/)'
+HOST_INTERVAL = 0.75
+MAX_WORKERS = 6
+AGENT = 'OpenLR2Web-metadata/1.1 (+https://openlr2web.github.io/)'
+MEDIA_SUFFIXES = {'.bms','.bme','.bml','.pms','.zip','.rar','.7z','.mp3','.ogg','.wav','.flac','.mp4','.webm','.mkv','.jpg','.jpeg','.png','.gif','.pdf'}
+robots_cache = {}
+robots_lock = threading.Lock()
+host_times = {}
+host_locks = {}
+locks_lock = threading.Lock()
+
+class SourceError(RuntimeError): pass
+class Restricted(SourceError): pass
+class NoStandardHeader(SourceError): pass
 
 def now(): return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00','Z')
-def valid_source_url(value):
-    p = urlparse(value or '')
-    return p.scheme == 'https' and bool(p.hostname) and not p.username and not p.password
+def valid_url(value):
+    try: p=urlparse(value or '')
+    except Exception: return False
+    return p.scheme in ('http','https') and bool(p.hostname) and not p.username and not p.password
 
-def fetch_json(url):
-    if not valid_source_url(url): raise ValueError('only credential-free HTTPS URLs are allowed')
-    origin = urlparse(url).hostname
-    last = None
-    for attempt in range(RETRIES + 1):
+def safe_target(value):
+    if not valid_url(value): raise SourceError('URL must be credential-free HTTP(S)')
+    p=urlparse(value)
+    if p.port not in (None,80,443): raise SourceError('nonstandard port rejected')
+    if Path(p.path.lower()).suffix in MEDIA_SUFFIXES: raise SourceError('media/chart URL rejected')
+    try: addresses={x[4][0] for x in socket.getaddrinfo(p.hostname,p.port or (443 if p.scheme=='https' else 80),type=socket.SOCK_STREAM)}
+    except OSError as e: raise SourceError('DNS lookup failed: '+str(e))
+    if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses): raise SourceError('non-public address rejected')
+    return value
+
+class SafeRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe_target(newurl)
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+opener=build_opener(SafeRedirect())
+def host_lock(host):
+    with locks_lock: return host_locks.setdefault(host,threading.Lock())
+def pace(url):
+    host=urlparse(url).hostname or ''
+    with host_lock(host):
+        current=time.monotonic(); wait=max(0,HOST_INTERVAL-(current-host_times.get(host,0)))
+        if wait: time.sleep(wait)
+        host_times[host]=time.monotonic()
+
+def robots_policy(url):
+    p=urlparse(url); origin=f'{p.scheme}://{p.netloc}'
+    with robots_lock:
+        cached=robots_cache.get(origin)
+    if cached is None:
+        robots_url=urljoin(origin,'/robots.txt')
+        parser=urllib.robotparser.RobotFileParser(); parser.set_url(robots_url)
         try:
-            request = Request(url, headers={'User-Agent': AGENT, 'Accept':'application/json'})
-            with urlopen(request, timeout=20) as response:
-                final = urlparse(response.geturl())
-                if final.scheme != 'https' or final.hostname != origin or final.username or final.password:
-                    raise ValueError('redirect left the declared HTTPS origin')
-                content_type = response.headers.get('Content-Type','').lower()
-                if 'json' not in content_type: raise ValueError('response is not JSON')
-                declared = response.headers.get('Content-Length')
-                if declared and int(declared) > MAX_BYTES: raise ValueError('payload exceeds size limit')
-                raw = response.read(MAX_BYTES + 1)
-                if len(raw) > MAX_BYTES: raise ValueError('payload exceeds size limit')
-            value = json.loads(raw.decode('utf-8'))
-            return value, raw
-        except Exception as exc:
-            last = exc
-            if attempt < RETRIES: time.sleep(2 ** attempt)
-    raise RuntimeError(f'fetch failed after {RETRIES+1} attempts: {last}')
+            raw,status,_,_=request(robots_url,kind='robots',max_bytes=256_000,check_robots=False)
+            if status==200: parser.parse(raw.decode('utf-8','replace').splitlines())
+            else: parser.parse([])
+            cached=(parser,None)
+        except SourceError as e:
+            # Missing robots is common; only a definite access denial/5xx is treated as a block.
+            if 'HTTP 403' in str(e) or 'HTTP 401' in str(e): cached=(None,'robots access denied')
+            else: cached=(urllib.robotparser.RobotFileParser(),None); cached[0].parse([])
+        with robots_lock: robots_cache[origin]=cached
+    parser,error=cached
+    if error: raise Restricted(error)
+    if parser and not parser.can_fetch(AGENT,url): raise Restricted('robots.txt disallows this URL')
 
-def atomic_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix='.tmp-', dir=path.parent)
+def request(url,kind,max_bytes,etag=None,last_modified=None,check_robots=True):
+    safe_target(url)
+    if check_robots: robots_policy(url)
+    last='request failed'
+    for attempt in range(RETRIES+1):
+        pace(url)
+        headers={'User-Agent':AGENT,'Accept':'text/html,application/json;q=0.9,*/*;q=0.1'}
+        if etag: headers['If-None-Match']=etag
+        if last_modified: headers['If-Modified-Since']=last_modified
+        req=Request(url,headers=headers)
+        try:
+            with opener.open(req,timeout=TIMEOUT) as res:
+                final=safe_target(res.geturl()); status=res.status
+                ctype=res.headers.get('Content-Type','').lower()
+                if kind in ('html','landing') and not ('text/html' in ctype or 'application/xhtml+xml' in ctype or (kind=='landing' and ('json' in ctype or 'text/plain' in ctype))): raise SourceError(f'landing response is not HTML ({ctype or "missing content type"})')
+                if kind=='json' and not any(x in ctype for x in ('json','text/plain','application/octet-stream')): raise SourceError(f'JSON response has unexpected content type {ctype}')
+                size=res.headers.get('Content-Length')
+                if size and int(size)>max_bytes: raise SourceError(f'{kind} payload exceeds {max_bytes} byte limit')
+                body=res.read(max_bytes+1)
+                if len(body)>max_bytes: raise SourceError(f'{kind} payload exceeds {max_bytes} byte limit')
+                return body,status,dict(res.headers),final
+        except HTTPError as e:
+            if e.code==304: return None,304,dict(e.headers),url
+            retry_after=e.headers.get('Retry-After')
+            if e.code in (429,500,502,503,504) and attempt<RETRIES:
+                if retry_after:
+                    try:
+                        delay=int(retry_after)
+                    except ValueError:
+                        try:
+                            from email.utils import parsedate_to_datetime
+                            delay=max(0,int((parsedate_to_datetime(retry_after)-dt.datetime.now(dt.timezone.utc)).total_seconds()))
+                        except Exception: raise SourceError(f'HTTP {e.code} with unparseable Retry-After; deferred')
+                    if delay>300: raise SourceError(f'HTTP {e.code} rate-limited; Retry-After {delay}s deferred to a later run')
+                else: delay=2**attempt
+                time.sleep(delay); last=f'HTTP {e.code}'; continue
+            if e.code in (401,403): raise Restricted(f'HTTP {e.code} access denied')
+            raise SourceError(f'HTTP {e.code}')
+        except (URLError,TimeoutError,OSError) as e:
+            last=str(e)
+            if attempt<RETRIES: time.sleep(2**attempt); continue
+    raise SourceError(f'{RETRIES+1} attempts failed: {last}')
+
+class PageParser(html.parser.HTMLParser):
+    def __init__(self): super().__init__(convert_charrefs=True); self.header=None; self.visible=[]; self.terms=[]; self._skip=0
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag.lower() in ('script','style'): self._skip+=1
+        if tag.lower()=='meta' and a.get('name','').lower()=='bmstable' and a.get('content'): self.header=a['content'].strip()
+        if tag.lower()=='a' and a.get('href'): self._href=a['href']; self._anchor=[]
+    def handle_endtag(self,tag):
+        if tag.lower() in ('script','style') and self._skip: self._skip-=1
+        if tag.lower()=='a' and getattr(self,'_href',None):
+            label=' '.join(getattr(self,'_anchor',[])); combined=(label+' '+self._href).lower()
+            if any(k in combined for k in ('license','licence','terms','利用規約','転載','再配布','copyright')): self.terms.append(self._href)
+            self._href=None; self._anchor=[]
+    def handle_data(self,data):
+        if self._skip: return
+        if getattr(self,'_href',None): self._anchor.append(data)
+        self.visible.append(data)
+
+def explicit_restriction(text):
+    patterns=[r'転載\s*(?:禁止|不可|ご遠慮)',r'再配布\s*(?:禁止|不可|ご遠慮)',r'複製\s*(?:禁止|不可|ご遠慮)',r'無断転載',r'no\s+(?:redistribution|reposting|republication)',r'(?:redistribution|reposting)\s+(?:is\s+)?(?:prohibited|not permitted)']
+    return next((p for p in patterns if re.search(p,text,re.I)),None)
+
+def atomic_bytes(path,raw):
+    path.parent.mkdir(parents=True,exist_ok=True); fd,tmp=tempfile.mkstemp(prefix='.tmp-',dir=path.parent)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2); stream.write('\n')
-            stream.flush(); os.fsync(stream.fileno())
-        os.replace(temp, path)
+        with os.fdopen(fd,'wb') as f: f.write(raw); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path)
     finally:
-        if os.path.exists(temp): os.unlink(temp)
+        if os.path.exists(tmp): os.unlink(tmp)
+def atomic_json(path,value): atomic_bytes(path,(json.dumps(value,ensure_ascii=False,indent=2)+'\n').encode())
+def parse_json(raw):
+    try: value=json.loads(raw.decode('utf-8-sig'))
+    except Exception as e: raise SourceError('invalid UTF-8 JSON: '+str(e))
+    if not isinstance(value,(dict,list)): raise SourceError('table JSON root must be object or array')
+    return value
 
-def header_with_local_data(header, remote_data_url):
-    if not isinstance(header, dict): raise ValueError('header must be a JSON object')
-    key = 'data_url' if isinstance(header.get('data_url'), str) else 'dataUrl' if isinstance(header.get('dataUrl'), str) else None
-    if key is None or header[key] != remote_data_url: raise ValueError('header data reference does not match declared data URL')
-    result = dict(header); result[key] = 'data.json'
-    return result
-
-def sync(catalog, stamp=None, fetcher=fetch_json):
-    stamp = stamp or now(); changed = False; failures = []
-    for table in catalog['tables']:
-        # Unverified sources remain links. An explicit approval and two verified JSON URLs are required.
-        if table.get('redistribution') != 'approved': continue
-        if table['mode'] == 'archive' and table.get('archived'): continue
-        if not table.get('headerUrl') or not table.get('dataUrl'):
-            table['status'] = 'link-only'; table['lastAttemptAt'] = stamp
-            table['lastError'] = 'Approved source missing verified header/data JSON URLs.'
-            failures.append(table['id']); changed = True; continue
-        table['lastAttemptAt'] = stamp
+def discover(table):
+    source=table.get('sourceUrl')
+    safe_target(source)
+    if table.get('sourceHeaderUrl'): return table['sourceHeaderUrl'],None
+    body,status,headers,final=request(source,'landing',MAX_HTML)
+    if status!=200 or body is None: raise SourceError('landing page returned no body')
+    ctype=headers.get('Content-Type','').lower()
+    if 'json' in ctype or 'text/plain' in ctype:
+        direct=parse_json(body)
+        if isinstance(direct,dict) and any(k in direct for k in ('data_url','dataUrl')): return source,headers
+        raise NoStandardHeader('source is JSON but not a standard BMS table header')
+    parser=PageParser(); parser.feed(body.decode('utf-8','replace'))
+    restriction=explicit_restriction(' '.join(parser.visible))
+    if restriction: raise Restricted('explicit source restriction matched '+restriction)
+    for link in parser.terms[:3]:
+        terms_url=urljoin(final,html.unescape(link))
         try:
-            header, _ = fetcher(table['headerUrl'])
-            data, data_raw = fetcher(table['dataUrl'])
-            if not isinstance(data, list): raise ValueError('data JSON must be an array')
-            local_header = header_with_local_data(header, table['dataUrl'])
-            folder = ROOT / 'tables' / table['id']
-            atomic_json(folder / 'data.json', data)
-            atomic_json(folder / 'header.json', local_header)
-            table['status'] = 'available'; table['updatedAt'] = stamp
-            table['lastSuccessAt'] = stamp; table['lastError'] = None
-            table['dataSha256'] = hashlib.sha256(data_raw).hexdigest()
-            table['headerUrlLocal'] = f'/tables/{table["id"]}/header.json'
-            table['useUrl'] = table['headerUrlLocal']
-            if table['mode'] == 'archive': table['archived'] = True
-            changed = True
-        except Exception as exc:
-            table['lastError'] = str(exc)
-            # Keep previous good state and files; first-time failure stays link-only.
-            if table.get('lastSuccessAt') is None: table['status'] = 'link-only'
-            failures.append(table['id']); changed = True
-        time.sleep(PAUSE_SECONDS)
-    return changed, failures
+            tbody,tstatus,_,_=request(terms_url,'html',MAX_HTML)
+            if tstatus==200 and tbody:
+                t=PageParser(); t.feed(tbody.decode('utf-8','replace'))
+                restriction=explicit_restriction(' '.join(t.visible))
+                if restriction: raise Restricted('explicit restriction on linked terms page ('+restriction+')')
+        except Restricted: raise
+        except SourceError: pass
+    if not parser.header: raise NoStandardHeader('no standard bmstable meta reference found')
+    header_url=urljoin(final,html.unescape(parser.header))
+    safe_target(header_url)
+    return header_url,headers
+
+def header_data_url(header,header_url):
+    if not isinstance(header,dict): raise SourceError('standard header JSON must be an object')
+    key=next((k for k in ('data_url','dataUrl') if isinstance(header.get(k),str)),None)
+    if not key: raise SourceError('header JSON has no data_url')
+    url=urljoin(header_url,header[key])
+    if not valid_url(url) or Path(urlparse(url).path.lower()).suffix in MEDIA_SUFFIXES: raise SourceError('header data_url is not a public table JSON URL')
+    return key,url
+
+def localize_header(header,key,local_data):
+    result=dict(header); result[key]=local_data; return result
+
+def data_shape_ok(data):
+    if isinstance(data,list): return True
+    if isinstance(data,dict): return any(isinstance(data.get(k),list) for k in ('data','courses','course','items'))
+    return False
+
+def fetch_payload(url,cache_etag=None,cache_modified=None):
+    return request(url,'json',MAX_HEADER if url.lower().endswith('.json') else MAX_DATA,cache_etag,cache_modified)
+
+def process(table,stamp):
+    previous={k:table.get(k) for k in ('status','sourceHeaderUrl','sourceDataUrl','dataSha256','headerSha256','useUrl','headerContentType','dataContentType','redistribution')}
+    if table['mode']=='archive' and table.get('archived'): return table['id'],'archived-immutable',False
+    try:
+        header_url,_=discover(table)
+        table['redistribution']='source-page-checked-no-explicit-ban'
+        table['sourceHeaderUrl']=header_url
+        safe_target(header_url)
+        header_cache_ok=table.get('sourceHeaderFinalUrl')==header_url
+        hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER,table.get('headerEtag') if header_cache_ok else None,table.get('headerLastModified') if header_cache_ok else None)
+        if hs==304:
+            snap=table.get('snapshotId')
+            old=ROOT/'tables'/table['id']/f'header-source-{snap}.json' if snap else None
+            if not old or not old.exists(): hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER)
+            else: hb=old.read_bytes(); hfinal=header_url
+        header=parse_json(hb)
+        key,data_url=header_data_url(header,hfinal)
+        table['sourceDataUrl']=data_url
+        data_cache_ok=table.get('sourceDataFinalUrl')==data_url
+        db,ds,dh,dfinal=request(data_url,'json',MAX_DATA,table.get('dataEtag') if data_cache_ok else None,table.get('dataLastModified') if data_cache_ok else None)
+        if ds==304:
+            oldpath=ROOT/'tables'/table['id']/f'data-{table.get("dataSha256","")[:16]}.json'
+            if not table.get('dataSha256') or not oldpath.exists(): db,ds,dh,dfinal=request(data_url,'json',MAX_DATA)
+            else: db=oldpath.read_bytes(); dfinal=data_url
+        data=parse_json(db)
+        if not data_shape_ok(data): raise SourceError('data JSON is not a standard table/course array')
+        data_hash=hashlib.sha256(db).hexdigest(); header_hash=hashlib.sha256(hb).hexdigest()
+        header_ct=hh.get('Content-Type') or table.get('headerContentType')
+        data_ct=dh.get('Content-Type') or table.get('dataContentType')
+        pair=hashlib.sha256((header_hash+data_hash).encode()).hexdigest()[:16]
+        folder=ROOT/'tables'/table['id']; data_name=f'data-{data_hash[:16]}.json'; source_header_name=f'header-source-{pair}.json'
+        # Data and source header are immutable versioned files. Publish stable header last so it never points at partial data.
+        atomic_bytes(folder/data_name,db)
+        atomic_bytes(folder/source_header_name,hb)
+        local_header=localize_header(header,key,data_name)
+        atomic_json(folder/'header.json',local_header)
+        index=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="bmstable" content="/tables/{table['id']}/header.json"><title>{html.escape(table['name'])}</title></head><body><h1>{html.escape(table['name'])}</h1><p>Source: <a href="{html.escape(table['sourceUrl'],quote=True)}">{html.escape(table['sourceUrl'])}</a></p><p>Metadata mirror by OpenLR2 Web. No chart, audio, or other media is hosted here.</p></body></html>'''
+        atomic_bytes(folder/'index.html',index.encode())
+        changed=(previous['status']!='available' or previous['sourceHeaderUrl']!=header_url or previous['sourceDataUrl']!=data_url or previous['dataSha256']!=data_hash or previous['headerSha256']!=header_hash or previous['useUrl']!=f'/tables/{table["id"]}/' or previous['headerContentType']!=header_ct or previous['dataContentType']!=data_ct or previous['redistribution']!='source-page-checked-no-explicit-ban')
+        table.update({'status':'available','lastError':None,'archived':table['mode']=='archive','snapshotId':pair,'dataSha256':data_hash,'headerSha256':header_hash,'dataLocalUrl':f'/tables/{table["id"]}/{data_name}','headerUrlLocal':f'/tables/{table["id"]}/header.json','useUrl':f'/tables/{table["id"]}/','sourceHeaderFinalUrl':hfinal,'sourceDataFinalUrl':dfinal,'headerContentType':header_ct,'dataContentType':data_ct})
+        if changed:
+            table.update({'updatedAt':stamp,'lastAttemptAt':stamp,'lastSuccessAt':stamp,'headerEtag':hh.get('ETag') or table.get('headerEtag'),'headerLastModified':hh.get('Last-Modified') or table.get('headerLastModified'),'dataEtag':dh.get('ETag') or table.get('dataEtag'),'dataLastModified':dh.get('Last-Modified') or table.get('dataLastModified')})
+        # Explicitly report unused row URLs: nothing in data JSON is dereferenced.
+        return table['id'],'available',changed
+    except Restricted as e:
+        error=str(e); classification='prohibited' if 'explicit' in error else 'robots-blocked' if 'robots' in error else 'access-denied'
+        changed=table.get('status')!='restricted' or table.get('lastError')!=error or table.get('redistribution')!=classification
+        if changed: table.update({'status':'restricted','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
+        return table['id'],'restricted',changed
+    except NoStandardHeader as e:
+        error=str(e); classification='source-page-checked-no-explicit-ban'
+        changed=table.get('status')!='link-only' or table.get('lastError')!=error or table.get('redistribution')!=classification
+        if changed: table.update({'status':'link-only','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
+        return table['id'],'link-only',changed
+    except Exception as e:
+        error=str(e)[:500]; changed=table.get('status')!='unavailable' or table.get('lastError')!=error
+        if changed: table.update({'status':'unavailable','lastAttemptAt':stamp,'lastError':error})
+        return table['id'],'unavailable',changed
+
+def diverse_order(tables):
+    # Round-robin distinct source hosts in the initial batch so tests cover different platforms.
+    first=[]; rest=[]; seen=set()
+    for table in tables:
+        host=urlparse(table.get('sourceUrl') or '').hostname
+        if host not in seen: first.append(table); seen.add(host)
+        else: rest.append(table)
+    return first+rest
+
+def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False):
+    stamp=now(); candidates=[t for t in catalog['tables'] if not (t['mode']=='archive' and t.get('archived'))]
+    if retry_transient:
+        markers=('DNS lookup failed','timed out','timeout','payload exceeds')
+        candidates=[t for t in candidates if t.get('status')=='unavailable' and any(m in (t.get('lastError') or '') for m in markers)]
+    candidates=diverse_order(candidates)
+    if limit: candidates=candidates[:limit]
+    changed=False; results=[]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures={pool.submit(process,t,stamp):t for t in candidates}
+        for future in concurrent.futures.as_completed(futures):
+            ident,status,modified=future.result(); results.append((ident,status)); changed|=modified
+            if len(results)%20==0: print(f'processed {len(results)}/{len(candidates)}',flush=True)
+    return changed,results
 
 def main():
-    parser=argparse.ArgumentParser(); parser.add_argument('--catalog',type=Path,default=CATALOG); args=parser.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('--catalog',type=Path,default=CATALOG); ap.add_argument('--limit',type=int); ap.add_argument('--workers',type=int,default=MAX_WORKERS); ap.add_argument('--retry-transient',action='store_true'); args=ap.parse_args()
     catalog=json.loads(args.catalog.read_text(encoding='utf-8'))
-    changed, failures=sync(catalog)
+    changed,results=sync(catalog,args.limit,max(1,min(8,args.workers)),args.retry_transient)
     if changed: atomic_json(args.catalog,catalog)
-    print(f"catalog tables={len(catalog['tables'])}; modified={str(changed).lower()}; failures={len(failures)}")
-    if failures: print('failed ids: '+', '.join(failures[:30]),file=sys.stderr)
-    return 1 if failures else 0
-if __name__ == '__main__': raise SystemExit(main())
+    counts={}
+    for _,s in results: counts[s]=counts.get(s,0)+1
+    print(json.dumps({'processed':len(results),'counts':counts},ensure_ascii=False))
+    return 1 if counts.get('unavailable',0) else 0
+if __name__=='__main__': raise SystemExit(main())

@@ -1,20 +1,20 @@
 # OpenLR2 Web
 
-Static site for `https://openlr2web.github.io/`. The published routes are `/`, `/tables/`, and `/game/`; the table catalog is `/tables/catalog.json`.
+Static site for `https://openlr2web.github.io/`. Published routes are `/`, `/tables/`, and `/game/`; the complete source listing is `/tables/catalog.json`.
 
-## Table catalog
+## Table catalog and metadata policy
 
-`tables/catalog.json` mirrors the public listing metadata from [DARKSABUN Table List](https://darksabun.club/table/tablelist.html) and its public JSON registry endpoint. It currently contains all 457 listed entries (SP, DP, PMS, EVENT, and etc), with exact display names, categories, classifications, symbols, comments, source dates, and canonical source URLs. Each entry has a stable ID.
+The catalog comes from the [DARKSABUN Table List](https://darksabun.club/table/tablelist.html) and preserves its names, category, classification, symbols, comments, dates, and canonical source URLs. It contains 457 rows: 319 SP, 49 DP, 23 PMS, 57 EVENT, and 9 etc. Forty rows are archives (36 comments exactly say “Converted by Ribbit” and 4 names contain “EXOPLANET”); the remaining 417 rows are intended weekly mirrors. In the current snapshot, 414 entries have local metadata (38 archives and 376 mirrors); 31 are unavailable, 6 are restricted by robots/access denial, and 6 have no standard endpoint.
 
-`mode` is the intended preservation policy: `archive` for the four names containing EXOPLANET and the 36 entries whose source comment is exactly “Converted by Ribbit”; `mirror` for the other entries. This classification is based on the source listing metadata. All rows currently have `status: "link-only"`, `redistribution: "unverified"`, and link to their original source. The listing does not state redistribution terms for its linked table payloads. Until those terms are verified per source, no header or data JSON is copied. Consequently there are no local per-table `/tables/<id>/header.json` or `data.json` endpoints yet.
+For each table the updater follows only a standard `<meta name="bmstable" content="…">` header reference, then the standard header’s declared `data_url`. JSON inside a data table is retained as table/course metadata. The updater never follows row `url`, `url_diff`, video, pack, chart, or other payload fields. It does not download BMS charts, song archives, music, keysounds, videos, or game assets. HTTP requests use only credential-free public HTTP(S), reject private-address resolution and media-file suffixes, honor `robots.txt`, check explicit redistribution prohibitions on the landing page and linked license/terms pages, and enforce bounded response sizes and per-host pacing.
 
-Catalog fields preserve the source listing without inventing timestamps: `updatedAt`, `lastAttemptAt`, and `lastSuccessAt` are null until a fetch is actually attempted or succeeds. `useUrl` points to the original source for link-only rows. `headerUrl` and `dataUrl` must be explicitly populated from verified standard endpoints after redistribution is approved; the sync script will not guess them from landing pages.
+Each successful table has a standard entry page at `/tables/<stable-id>/` with a `bmstable` meta reference, a stable `header.json`, and a local hash-addressed `data-<hash>.json`. Header/data hashes, canonical source header/data URLs, success/update timestamps, and ETag/Last-Modified validators are recorded in the catalog. On refresh, new data is written under an immutable filename before atomically replacing the local header; failed refreshes preserve the last good files and success timestamp. Archives are never refreshed after their first successful snapshot. Rows with a denied robots rule, explicit restriction, unreachable source, or missing standard header remain visibly classified as restricted, unavailable, or link-only and retain a link to the original source.
 
-## Metadata updater
+## GitHub Actions refresh and Pages deployment
 
-`.github/workflows/table-metadata.yml` schedules Mondays at 03:00 UTC and supports manual dispatch. It uses the repository token with `contents: write`, a concurrency guard, a 20 minute job timeout, a bounded retry count, and commits only changed files. There are no additional secrets. The updater fetches only entries explicitly marked `redistribution: "approved"` with declared HTTPS header and data JSON URLs. It caps responses at 2 MB, requires JSON content, rejects credential URLs and cross-origin/non-HTTPS redirects, validates the header data reference and data array, and writes each JSON file via atomic replacement. For an existing mirror, fetch errors leave its last-good files, hash, and success timestamps intact while recording the latest attempt and error. An archive stops fetching after its first successful snapshot. An unsuccessful first fetch stays link-only. A failed approved fetch exits nonzero so Actions reports it.
+`.github/workflows/table-metadata.yml` runs Mondays at 03:00 UTC and supports manual dispatch. One guarded workflow fetches metadata, records source failures, commits changed catalog/snapshots with the repository `GITHUB_TOKEN`, prepares the exact static tree, and deploys that artifact in the same workflow. This direct artifact deploy is necessary because [GitHub documents that `GITHUB_TOKEN` pushes do not start a Pages build](https://docs.github.com/en/actions/concepts/security/github_token). The workflow uses the [official custom Pages workflow actions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages). The refresh job has only `contents: write`; the deploy job has `contents: read`, `pages: write`, and `id-token: write`. There are no user secrets or write tokens passed between jobs. The workflow does not use a push trigger, so its own metadata commit cannot create a loop.
 
-The standard endpoint layout after an approved acquisition is `/tables/<stable-id>/header.json` and `/tables/<stable-id>/data.json`; the copied BMS table header retains its metadata and points `data_url` (or `dataUrl`) to `data.json`. The catalog `useUrl` then points to the local header endpoint. No chart files, archives, audio, keysounds, video, or game assets are fetched.
+**Repository setting required before enabling scheduled publication:** GitHub Pages must use **GitHub Actions** as its publishing source for the deploy job. The existing published site has not been changed by this local implementation. A repository administrator must review and switch the Pages publishing source before the Pages deployment job is enabled; this setting change and the first manual dispatch are pending review.
 
 ## Local checks
 
@@ -24,7 +24,7 @@ Run synthetic updater tests with:
 python -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-Serve the site with:
+Serve the site locally with:
 
 ```sh
 python3 -m http.server 3000

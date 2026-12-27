@@ -1,26 +1,43 @@
-# OpenLR2 Web table catalog implementation report
+# OpenLR2 Web table metadata implementation report
 
-## Scope and source
+## Source and classifications
 
-Based on published design commit `955cbe47bc9661b16004bb4d3625d83d314df432` in `OpenLR2Web/openlr2web.github.io`. The existing homepage, `/tables/`, `/game/`, styles, and design structure are retained; the fictional table rows and demo copy have been replaced.
+Based on design commit `955cbe47bc9661b16004bb4d3625d83d314df432` in `OpenLR2Web/openlr2web.github.io`. The homepage and `/`, `/tables/`, `/game/` routes remain. The demo rows are replaced by the real list from the [DARKSABUN Table List](https://darksabun.club/table/tablelist.html) and the public table registry endpoint advertised by that page.
 
-The catalog was populated from the public DARKSABUN table listing at <https://darksabun.club/table/tablelist.html> and the registry endpoint advertised by that page at <https://script.google.com/macros/s/AKfycbzaQbcI9UZDcDlSHHl2NHilhmePrNrwxRdOFkmIXsfnbfksKKmAB3V65WZ8jPWU-7E/exec?table=tablelist>. The listing contained 457 entries: SP 319, DP 49, PMS 23, EVENT 57, and etc 9. All entries retain source display name, category, classification, symbol, comment, source date, and canonical source URL. All 457 canonical source URLs are present and use HTTP or HTTPS. Stable IDs are unique.
+The catalog has 457 stable, unique entries: SP 319, DP 49, PMS 23, EVENT 57, etc 9. Source names, canonical URLs, classification, symbol, comments, dates, and attribution are retained. The source metadata marks 36 rows exactly “Converted by Ribbit”; 4 names contain EXOPLANET. Those 40 are archives; the other 417 are mirrors.
 
-Preservation classification follows source metadata: 36 rows have the exact comment `Converted by Ribbit`; 4 names contain `EXOPLANET`; these 40 are archives. The other 417 entries are marked for weekly mirroring. No names or modes were inferred from chart payloads.
+For each row the updater checks the landing page and linked license/terms pages (where exposed), then follows only the standard `bmstable` meta reference and the header’s declared `data_url`. It never fetches row `url`, `url_diff`, video, pack, chart, or media targets. No BMS charts, song archives, audio, keysounds, video, or game assets were fetched. Six entries were blocked by explicit robots/access policy; no explicit textual redistribution ban matched in the accessible landing/terms pages. Source rows whose landing pages could not be reached remain marked unverified.
 
-## Redistribution and endpoint status
+## Snapshot results
 
-The listing provides no redistribution terms for the linked table header/data payloads. In line with the task’s source restriction, I did not fetch or copy those payloads. Every row is `link-only`, has `redistribution: unverified`, keeps the original source URL, and has null `updatedAt`, `lastAttemptAt`, and `lastSuccessAt`; its visible action opens the original source. Therefore local per-table `/tables/<stable-id>/header.json` and `data.json` paths do not exist yet (verified as 404 for a representative archive). No chart files, BMS archives, audio, keysounds, video, credentials, or game assets were fetched.
+At this pass, 414 rows have valid local snapshots: 38 archives and 376 mirrors. The other 43 are transparent source states: 31 unavailable, 6 restricted, and 6 link-only because no standard header was found. The active local data JSON payloads total 178,043,826 bytes (about 169.8 MiB); the `tables/` tree totals 180,091,009 bytes. Each successful row has `/tables/<stable-id>/index.html`, `/tables/<stable-id>/header.json`, and a hash-addressed local `data-<hash>.json`. Each entry page has the standard `bmstable` meta reference; the local header points to the matching data file.
 
-The updater is ready to handle sources after their terms and exact JSON endpoints have been verified and explicitly recorded in the catalog. It will only mirror rows marked approved with declared HTTPS header/data JSON URLs; its behavior is covered by synthetic fixtures. A weekly workflow is configured for Monday 03:00 UTC and manual dispatch, but it does not fetch any current entry because no source is approved. This is the remaining blocker to locally playable table endpoints and successful initial snapshots.
+**Unavailable (31):**
+
+- HTTP 404 (17): 同梱発狂難易度表, BMS削除曲難易度表, Criyajuh差分難易度表, K-SPIN発狂難易度表, Luminous (only rejected), Luminous (only voting), obj.seojoon, Overjoy, オオニシ杯難易度表, かに隔離差分難易度表, ディレイ難易度表, ぬるぬる難易度表, DP Satellite Recommend EASY, DP Satellite Recommend FC, DP Satellite Recommend HARD, DP Satellite Recommend NORMAL, たんぱつ難易度表 +.
+- DNS resolution failed (4): Atharnal BMS TABLE(AT), ERiNGI難易度表, Starfox, 酸素PMS難易度表.
+- HTTP 400 (4): EGRETjoy, obj.にゃむ難易度表, skar難易度表, tinniturjoy.
+- The declared JSON endpoint returned HTML (3): 200BPMやる用, Solomon登載前, Tristan97 Normal Table.
+- Timed out after three attempts (2): 所持差分一覧表(pt), GENOCIDE新規提案一覧表.
+- Invalid JSON (1): ATOM難易度表(DP).
+
+Two archives remain unavailable: BMS削除曲難易度表 (404) and GENOCIDE新規提案一覧表 (timeout). They have no fabricated snapshot and remain eligible for a later first successful fetch.
+
+**Restricted (6):** five were disallowed by robots/access policy (Limite SP差分, DP Overjoy, DP Overjoy Mirror, Limite差分 発狂DP, LNPMS難易度); 差分置き場 returned HTTP 403. Their table payloads were not fetched.
+
+**Link-only (6):** no standard `bmstable` meta reference was found for 差分アップローダー難易度表, 発狂DP難易度表, δ難易度表, δ難易度表（投票曲）, Δx難易度表, or BMSかん字ドリル 2年生. Their original source URLs remain visible.
+
+## Updater and deployment
+
+The updater enforces public credential-free HTTP(S), public-address resolution, robots rules, per-host pacing, timeouts, retry budget, response caps (8 MB landing HTML, 256 KB header JSON, 16 MB data JSON), JSON/content-type/schema checks, and ETag/Last-Modified conditional requests. It uses no secrets. Successful snapshots use immutable data filenames and atomically replace the stable header last. Archive rows stop after first success. Failed mirror refreshes preserve the existing data/header and last success time. No commit is made when a repeat run detects no state or content change.
+
+The workflow schedule is Monday 03:00 UTC with `workflow_dispatch`. It uses the same workflow run to commit changed data and deploy the static Pages artifact, avoiding reliance on a push-triggered Pages build (GitHub says pushes made with `GITHUB_TOKEN` do not start Pages builds). Refresh permissions are only `contents: write`; deployment permissions are `contents: read`, `pages: write`, `id-token: write`. The workflow has a concurrency guard and no push trigger.
+
+GitHub Pages must be configured to publish from **GitHub Actions** for the artifact deploy job to work. I have not changed the repository setting, pushed this implementation, or dispatched a deployment. Parent review/admin action is needed to switch the Pages source and authorize the first manual deployment.
 
 ## Verification
 
-- Four synthetic updater unit tests passed, including URL/redirect constraints, data-reference validation, successful mirror writes, immutable archive behavior, and preservation of last-good mirror state on a later error.
-- Python compilation and `git diff --check` passed.
-- Local HTTP returned 200 for `/tables/`, `/tables/catalog.json`, `/assets/tables.js`, and `/assets/site.css`.
-- Headless Chromium loaded 457 entries without page errors. Search returned 4 EXOPLANET entries; archive filter returned 40; category filter returned 49 DP entries; reset restored all 457.
-- At 360 px viewport width, the page had no horizontal overflow.
-- Stable ID, mode-count, source URL scheme, and category-count checks passed.
-
-The local HTTP check confirmed the expected absence of a representative per-table JSON endpoint while redistribution is unverified. No public-site data endpoint can be claimed or tested until permission and a verified source endpoint are available.
+- Six synthetic updater tests passed, covering URL/media guards, `bmstable` discovery, rights detection, standard header/data validation, ETag 304 no-op behavior, last-good preservation, and archive immutability.
+- All 414 successful local routes were tested through local HTTP: entry HTML, standard header JSON, referenced data JSON, content types, and schema all passed.
+- Chromium: 457 rows load with no page errors; search finds 4 EXOPLANET names; archive filter returns 40; DP filter returns 49; empty-state reset restores 457; 360 px viewport has no horizontal overflow.
+- `git diff --check`, Python compilation, and workflow YAML parsing passed. The Pages artifact staging tree was dry-run locally; actual GitHub deployment remains pending Pages source configuration and parent review.

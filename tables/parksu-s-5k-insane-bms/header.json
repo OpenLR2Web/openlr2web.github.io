@@ -1,0 +1,16 @@
+{
+  "name": "PARKSU's 5K Insane BMS",
+  "symbol": "LV ",
+  "level_order": [
+    "12",
+    "13",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18",
+    "19",
+    "??"
+  ],
+  "data_url": "data-6a89a474714cf9dc.json"
+}

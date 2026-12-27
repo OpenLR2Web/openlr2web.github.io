@@ -1,0 +1,5 @@
+{
+  "name": "Starlight Recommend (Voting)",
+  "symbol": "sr",
+  "data_url": "score_rec_vote.json"
+}

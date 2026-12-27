@@ -1,0 +1,15 @@
+{
+  "name": "SABUN in the DARK",
+  "symbol": "SiD ",
+  "level_order": [
+    "Black",
+    "Gray",
+    "Sand"
+  ],
+  "enum_level_order": [
+    "Black",
+    "Gray",
+    "Sand"
+  ],
+  "data_url": "data-268f5917aa712d8c.json"
+}

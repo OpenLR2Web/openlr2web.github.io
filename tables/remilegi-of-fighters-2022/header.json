@@ -1,0 +1,10 @@
+{
+  "name": "Remilegi of Fighters 2022",
+  "symbol": "ROF ",
+  "level_order": [
+    "NORMAL",
+    "COMEDY"
+  ],
+  "data_url": "data-a82e7faa611b514e.json",
+  "compat_prefix": "ROF "
+}

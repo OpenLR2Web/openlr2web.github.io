@@ -1,0 +1,19 @@
+{
+  "name": "Dystopia Sub難易度表",
+  "symbol": "dy(sub)",
+  "data_url": "data-e58ff8fa0a98a70b.json",
+  "level_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    "？"
+  ]
+}

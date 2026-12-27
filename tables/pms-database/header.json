@@ -1,0 +1,32 @@
+{
+  "name": "PMS Database お題箱 (P●/5曲/1分間隔)",
+  "symbol": "R-PickupP●",
+  "data_url": "data-f6e1021518785c18.json",
+  "data_url_legacy_GAS": "https://script.google.com/macros/s/AKfycbxLbkn1BEhTfbZnXRc56sARkIliwX8p6fUL6Vxr9mWtOvB3YRQ/exec",
+  "level_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    "？",
+    "◆",
+    "～"
+  ]
+}

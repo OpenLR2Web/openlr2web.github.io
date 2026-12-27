@@ -1,37 +1,64 @@
-import copy, json, tempfile, unittest
+import json
+import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 import sync_tables
 
-class SyncTests(unittest.TestCase):
-    def test_url_guard(self):
-        self.assertTrue(sync_tables.valid_source_url('https://example.org/a.json'))
-        for url in ('http://example.org/a','https://user:pass@example.org/a','javascript:alert(1)'):
-            self.assertFalse(sync_tables.valid_source_url(url))
-    def test_rewrites_only_verified_data_reference(self):
-        result=sync_tables.header_with_local_data({'name':'T','data_url':'https://x.test/data.json'},'https://x.test/data.json')
-        self.assertEqual(result['data_url'],'data.json')
-        with self.assertRaises(ValueError): sync_tables.header_with_local_data({'data_url':'https://elsewhere.test/data.json'},'https://x.test/data.json')
-    def test_mirror_success_and_archive_immutability(self):
-        base={'schemaVersion':1,'tables':[{'id':'one','mode':'mirror','redistribution':'approved','status':'link-only','headerUrl':'https://x.test/h.json','dataUrl':'https://x.test/d.json','lastSuccessAt':None},{'id':'two','mode':'archive','redistribution':'approved','archived':True,'status':'available','headerUrl':'https://x.test/h.json','dataUrl':'https://x.test/d.json'}]}
-        calls=[]
-        def fixture(url):
-            calls.append(url)
-            if url.endswith('/h.json'): return {'name':'Fixture','data_url':'https://x.test/d.json'},b'{}'
-            return [{'title':'Synthetic'}],b'[]'
-        with tempfile.TemporaryDirectory() as tmp:
-            old=sync_tables.ROOT; sync_tables.ROOT=Path(tmp)
-            try:
-                changed,failed=sync_tables.sync(copy.deepcopy(base),'2026-01-01T00:00:00Z',fixture)
-                self.assertTrue(changed); self.assertFalse(failed); self.assertEqual(len(calls),2)
-                out=json.loads((Path(tmp)/'tables/one/header.json').read_text())
-                self.assertEqual(out['data_url'],'data.json')
-            finally: sync_tables.ROOT=old
-    def test_failure_preserves_last_good(self):
-        table={'id':'one','mode':'mirror','redistribution':'approved','status':'available','headerUrl':'https://x.test/h.json','dataUrl':'https://x.test/d.json','lastSuccessAt':'prior'}
-        with tempfile.TemporaryDirectory() as tmp:
-            old=sync_tables.ROOT; sync_tables.ROOT=Path(tmp)
-            try:
-                _,failed=sync_tables.sync({'tables':[table]},'now',lambda u: (_ for _ in ()).throw(RuntimeError('fixture down')))
-                self.assertEqual(failed,['one']); self.assertEqual(table['lastSuccessAt'],'prior'); self.assertEqual(table['status'],'available')
-            finally: sync_tables.ROOT=old
+class MetadataTests(unittest.TestCase):
+    def test_url_and_media_guards(self):
+        self.assertTrue(sync_tables.valid_url('https://example.org/table.html'))
+        for value in ('javascript:alert(1)','https://user:pass@example.org/table','ftp://example.org/table'):
+            self.assertFalse(sync_tables.valid_url(value))
+        with self.assertRaises(sync_tables.SourceError): sync_tables.safe_target('https://example.org/chart.bms')
+
+    def test_bmstable_reference_and_data_url(self):
+        p=sync_tables.PageParser(); p.feed('<meta name="bmstable" content="../header.json"><p>Difficulty</p>')
+        self.assertEqual(p.header,'../header.json')
+        self.assertEqual(sync_tables.header_data_url({'data_url':'../data.json'},'https://tables.example/a/header.json'),('data_url','https://tables.example/data.json'))
+
+    def test_restriction_and_data_shape(self):
+        self.assertTrue(sync_tables.explicit_restriction('無断転載禁止'))
+        self.assertTrue(sync_tables.explicit_restriction('Redistribution is prohibited'))
+        self.assertIsNone(sync_tables.explicit_restriction('Please enjoy this table.'))
+        self.assertTrue(sync_tables.data_shape_ok([{'title':'synthetic','level':'1'}]))
+        self.assertTrue(sync_tables.data_shape_ok({'courses':[{'title':'course'}]}))
+        self.assertFalse(sync_tables.data_shape_ok({'message':'no rows'}))
+
+    def test_local_header_preserves_metadata(self):
+        result=sync_tables.localize_header({'name':'Synthetic','symbol':'S','data_url':'https://source.test/data.json'},'data_url','data-deadbeef.json')
+        self.assertEqual(result,{'name':'Synthetic','symbol':'S','data_url':'data-deadbeef.json'})
+
+    def test_success_etag_noop_and_last_good_preservation(self):
+        raw_header=json.dumps({'name':'Fixture','symbol':'F','data_url':'data.json'}).encode()
+        raw_data=json.dumps([{'title':'Synthetic','md5':'0'*32,'level':'1'}]).encode()
+        table={'id':'fixture','name':'Fixture','mode':'mirror','status':'link-only','sourceUrl':'https://tables.example/','sourceHeaderUrl':'https://tables.example/header.json'}
+        def first_request(url,kind,max_bytes,etag=None,last_modified=None):
+            if url.endswith('header.json'): return raw_header,200,{'ETag':'"h1"','Last-Modified':'Mon, 01 Jan 2024 00:00:00 GMT','Content-Type':'application/json'},url
+            return raw_data,200,{'ETag':'"d1"','Last-Modified':'Mon, 01 Jan 2024 00:00:00 GMT','Content-Type':'application/json'},url
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync_tables,'ROOT',Path(tmp)), patch.object(sync_tables,'safe_target',side_effect=lambda x:x), patch.object(sync_tables,'request',side_effect=first_request):
+            self.assertEqual(sync_tables.process(table,'2026-01-01T00:00:00Z'),('fixture','available',True))
+            self.assertTrue(table['archived'] is False)
+            header_path=Path(tmp)/'tables/fixture/header.json'
+            data_path=Path(tmp)/'tables/fixture'/Path(table['dataLocalUrl']).name
+            self.assertEqual(json.loads(header_path.read_text())['data_url'],data_path.name)
+            self.assertEqual(json.loads(data_path.read_text())[0]['title'],'Synthetic')
+            good_success=table['lastSuccessAt']; good_data=data_path.read_bytes(); snap=table['snapshotId']
+            def not_modified(url,kind,max_bytes,etag=None,last_modified=None):
+                self.assertIn(etag,('"h1"','"d1"'))
+                return None,304,{'ETag':etag},url
+            with patch.object(sync_tables,'request',side_effect=not_modified):
+                self.assertEqual(sync_tables.process(table,'2026-01-02T00:00:00Z'),('fixture','available',False))
+            self.assertEqual(table['lastSuccessAt'],good_success)
+            with patch.object(sync_tables,'request',side_effect=sync_tables.SourceError('fixture outage')):
+                ident,status,changed=sync_tables.process(table,'2026-01-03T00:00:00Z')
+            self.assertEqual((ident,status,changed),('fixture','unavailable',True))
+            self.assertEqual(table['lastSuccessAt'],good_success)
+            self.assertEqual(table['useUrl'],'/tables/fixture/')
+            self.assertEqual(data_path.read_bytes(),good_data)
+
+    def test_archive_is_immutable(self):
+        table={'id':'archive','mode':'archive','archived':True}
+        self.assertEqual(sync_tables.process(table,'now'),('archive','archived-immutable',False))
+
 if __name__=='__main__': unittest.main()

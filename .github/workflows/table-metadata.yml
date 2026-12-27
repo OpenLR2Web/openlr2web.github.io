@@ -1,32 +1,99 @@
-name: Refresh approved table metadata
+name: Refresh and publish table metadata
 on:
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
-permissions:
-  contents: write
+permissions: {}
 concurrency:
   group: table-metadata-refresh
   cancel-in-progress: false
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+      sync_failed: ${{ steps.sync.outputs.failed }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Fetch approved metadata only
-        run: python scripts/sync_tables.py
-      - name: Commit changed snapshots
+      - name: Test metadata updater
+        run: python -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Refresh standard table metadata
+        id: sync
+        continue-on-error: true
+        run: |
+          set +e
+          python scripts/sync_tables.py
+          result=$?
+          echo "failed=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
+      - name: Commit catalog and snapshots
+        id: commit
+        if: steps.sync.outcome == 'success' || steps.sync.outcome == 'failure'
         run: |
           git add tables
           if git diff --cached --quiet; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
             echo 'No catalog or snapshot changes.'
-            exit 0
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Refresh BMS table metadata'
+            git push
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Refresh approved table metadata'
-          git push
+      - name: Prepare static Pages artifact
+        run: |
+          mkdir -p _site
+          cp -a .nojekyll index.html game assets tables _site/
+      - name: Upload static artifact for deployment job
+        uses: actions/upload-artifact@v4
+        with:
+          name: openlr2web-pages-site
+          path: _site/
+          if-no-files-found: error
+          retention-days: 1
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download refreshed static site
+        uses: actions/download-artifact@v4
+        with:
+          name: openlr2web-pages-site
+          path: _site
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - name: Deploy Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4
+  report-fetch-failures:
+    needs: [refresh, deploy]
+    if: always() && needs.refresh.outputs.sync_failed == '1'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Mark source failures in workflow result
+        run: |
+          echo 'One or more metadata sources were unavailable. Last-good mirrors were preserved; see the refresh job output and catalog statuses.'
+          exit 1

@@ -1,0 +1,6 @@
+﻿{
+"name" : "HOUSE難易度表",
+"symbol" : "家",
+"data_url" : "https://script.google.com/macros/s/AKfycbwBPYE6GWR7MwPTsdZbWM_ADPFV_tmu_dhWqNTVrPKdFc14NY_U/exec",
+"level_order" : [1,2,3,4,5,6,7,8,"8+","5KEYS"]
+}
