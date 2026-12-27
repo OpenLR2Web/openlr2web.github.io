@@ -201,6 +201,63 @@ def header_data_url(header,header_url):
 def localize_header(header,key,local_data):
     result=dict(header); result[key]=local_data; return result
 
+def render_entry_page(table):
+    """Keep the standard BMS metadata reference while providing a safe HTML viewer."""
+    ident=html.escape(table['id'],quote=True)
+    name=html.escape(str(table.get('name') or table['id']))
+    source=html.escape(str(table.get('sourceUrl') or ''),quote=True)
+    source_text=html.escape(str(table.get('sourceUrl') or ''))
+    status='Archived snapshot' if table.get('mode')=='archive' else 'Weekly mirror'
+    symbol=table.get('symbol')
+    symbol_html=f'      <p class="symbol">Symbol: {html.escape(str(symbol))}</p>\n' if symbol else ''
+    return f'''<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111513">
+  <meta name="bmstable" content="/tables/{ident}/header.json">
+  <title>{name} · OpenLR2 Web</title>
+  <link rel="stylesheet" href="/assets/site.css">
+  <script defer src="/assets/entry.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top"><div class="wrap top-inner">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>OpenLR2 <span>Web</span></a>
+    <nav aria-label="Main"><a href="/">Home</a><a href="/tables/" aria-current="page">Tables</a><a href="/game/">Game</a></nav>
+  </div></header>
+  <main class="wrap" id="main">
+    <section class="page-intro entry-intro">
+      <p class="eyebrow">{html.escape(status)}</p>
+      <h1>{name}</h1>
+{symbol_html}      <p class="lede">Chart metadata from this table snapshot. Chart files and media are not hosted or loaded here.</p>
+      <p class="source-credit">Original source: <a href="{source}" rel="noopener noreferrer" target="_blank">{source_text}</a></p>
+    </section>
+    <section class="chart-browser" aria-labelledby="chart-title">
+      <h2 id="chart-title">Charts</h2>
+      <p id="chart-status" class="catalog-note" role="status" aria-live="polite">Loading table metadata…</p>
+      <div class="chart-controls" hidden>
+        <div class="search-field"><label for="chart-query">Search charts</label><input id="chart-query" type="search" placeholder="Title, artist, level, or MD5"></div>
+        <div><label for="chart-sort">Sort by</label><select id="chart-sort"><option value="title">Title</option><option value="level">Level</option></select></div>
+      </div>
+      <p id="level-counts" class="level-counts" hidden></p>
+      <div class="chart-table-wrap" hidden>
+        <table class="chart-table">
+          <caption class="visually-hidden">Chart titles, artists, levels, and MD5 checksums</caption>
+          <thead><tr><th scope="col">Title</th><th scope="col">Artist</th><th scope="col">Level</th><th scope="col">MD5</th></tr></thead>
+          <tbody id="chart-rows"></tbody>
+        </table>
+      </div>
+      <nav class="pagination" aria-label="Chart pages" hidden><button class="button" id="previous-page" type="button">Previous</button><span id="page-status" role="status"></span><button class="button" id="next-page" type="button">Next</button></nav>
+      <p class="source-credit">Metadata snapshot only. Row links, chart downloads, audio, video, and images are not loaded by this viewer.</p>
+    </section>
+  </main>
+  <footer class="wrap footer"><span>OpenLR2 Web</span><a href="https://github.com/OpenLR2Web/openlr2web.github.io">GitHub</a></footer>
+</body>
+</html>
+'''
+
 def data_shape_ok(data):
     if isinstance(data,list): return True
     if isinstance(data,dict): return any(isinstance(data.get(k),list) for k in ('data','courses','course','items'))
@@ -262,8 +319,7 @@ def process(table,stamp):
                 if path.name not in keep_headers: path.unlink()
         else:
             table['previousDataLocalUrl']=None
-        index=f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="bmstable" content="/tables/{table['id']}/header.json"><title>{html.escape(table['name'])}</title></head><body><h1>{html.escape(table['name'])}</h1><p>Source: <a href="{html.escape(table['sourceUrl'],quote=True)}">{html.escape(table['sourceUrl'])}</a></p><p>Metadata mirror by OpenLR2 Web. No chart, audio, or other media is hosted here.</p></body></html>'''
-        atomic_bytes(folder/'index.html',index.encode())
+        atomic_bytes(folder/'index.html',render_entry_page(table).encode())
         changed=(previous['status']!='available' or previous['sourceHeaderUrl']!=header_url or previous['sourceDataUrl']!=data_url or previous['dataSha256']!=data_hash or previous['headerSha256']!=header_hash or previous['useUrl']!=f'/tables/{table["id"]}/' or previous['headerContentType']!=header_ct or previous['dataContentType']!=data_ct or previous['redistribution']!='source-page-checked-no-explicit-ban')
         table.update({'status':'available','lastError':None,'archived':table['mode']=='archive','snapshotId':pair,'dataSha256':data_hash,'headerSha256':header_hash,'dataLocalUrl':f'/tables/{table["id"]}/{data_name}','headerUrlLocal':f'/tables/{table["id"]}/header.json','useUrl':f'/tables/{table["id"]}/','sourceHeaderFinalUrl':hfinal,'sourceDataFinalUrl':dfinal,'headerContentType':header_ct,'dataContentType':data_ct})
         if changed:
