@@ -2,11 +2,20 @@ const controls = document.querySelector('.controls');
 const query = document.querySelector('#query');
 const mode = document.querySelector('#mode');
 const category = document.querySelector('#category');
+const classificationFilters = document.querySelector('.classification-filters');
+const classificationToggles = [...document.querySelectorAll('.classification-filters input[type="checkbox"]')];
 const count = document.querySelector('#count');
 const empty = document.querySelector('.empty');
+const emptyMessage = document.querySelector('#empty-message');
 const headings = document.querySelector('.column-labels');
 const list = document.querySelector('.entries');
 let tables = [];
+
+function classificationGroup(value) {
+  if (value === 'Personal') return 'personal';
+  if (value === 'Self-made Chart Only') return 'self-made';
+  return 'others';
+}
 
 function safeHttpUrl(value) {
   try {
@@ -28,6 +37,7 @@ function renderTable(table) {
   row.dataset.name = table.name.toLocaleLowerCase();
   row.dataset.mode = table.mode;
   row.dataset.category = table.category;
+  row.dataset.classification = classificationGroup(table.classification);
   const name = document.createElement('div'); name.className = 'entry-name';
   addText(name, 'h3', '', table.name);
   if (table.symbol) addText(name, 'span', 'symbol', `Symbol: ${table.symbol}`);
@@ -54,17 +64,22 @@ function renderTable(table) {
 }
 function applyFilters() {
   const search = query.value.trim().toLocaleLowerCase();
+  const shownClassifications = new Set(classificationToggles.filter(input => input.checked).map(input => input.value));
   let visible = 0;
   for (const row of list.children) {
     const matchesName = row.dataset.name.includes(search);
     const matchesMode = mode.value === 'all' || row.dataset.mode === mode.value;
     const matchesCategory = category.value === 'all' || row.dataset.category === category.value;
-    row.hidden = !(matchesName && matchesMode && matchesCategory);
+    const matchesClassification = shownClassifications.has(row.dataset.classification);
+    row.hidden = !(matchesName && matchesMode && matchesCategory && matchesClassification);
     if (!row.hidden) visible++;
   }
   count.textContent = `${visible} of ${tables.length} tables`;
   headings.hidden = visible === 0;
   empty.hidden = visible !== 0;
+  emptyMessage.textContent = shownClassifications.size === 0
+    ? 'Select a classification to reveal tables.'
+    : 'No tables match your filters.';
 }
 function setup(tablesData) {
   tables = tablesData;
@@ -74,11 +89,17 @@ function setup(tablesData) {
   for (const table of tables) fragment.append(renderTable(table));
   list.replaceChildren(fragment);
   applyFilters(); controls.hidden = false; count.hidden = false;
+  classificationFilters.hidden = false;
 }
 query.addEventListener('input', applyFilters);
 mode.addEventListener('change', applyFilters);
 category.addEventListener('change', applyFilters);
-document.querySelector('#reset').addEventListener('click', () => { query.value = ''; mode.value = 'all'; category.value = 'all'; applyFilters(); query.focus(); });
+classificationToggles.forEach(input => input.addEventListener('change', applyFilters));
+document.querySelector('#reset').addEventListener('click', () => {
+  query.value = ''; mode.value = 'all'; category.value = 'all';
+  classificationToggles.forEach(input => { input.checked = false; });
+  applyFilters(); query.focus();
+});
 fetch('/tables/catalog.json', {cache:'no-cache'})
   .then(response => { if (!response.ok) throw new Error(`Catalog request failed (${response.status})`); return response.json(); })
   .then(data => { if (data.schemaVersion !== 1 || !Array.isArray(data.tables)) throw new Error('Unsupported catalog format'); setup(data.tables); })

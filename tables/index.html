@@ -23,17 +23,25 @@
     <section class="catalog" aria-labelledby="catalog-title">
       <h2 id="catalog-title">Table catalog</h2>
       <p class="catalog-note">Browse the DARKSABUN list. Archive and mirror labels describe preservation policy. Local metadata is available where a standard table endpoint was reachable and not expressly blocked; other entries link to the original source.</p>
+      <p class="catalog-note">Personal, Self-made chart, and Others classifications are hidden until enabled. Choose one or more categories to reveal their tables.</p>
       <div class="controls" hidden>
         <div class="search-field"><label for="query">Search tables</label><input id="query" type="search" placeholder="Search by table name"></div>
         <div><label for="mode">Preservation type</label><select id="mode">
           <option value="all">All types</option><option value="archive">Archive</option><option value="mirror">Mirror</option>
         </select></div>
         <div><label for="category">Category</label><select id="category"><option value="all">All categories</option></select></div>
+        <button class="button reset-filters" type="button" id="reset">Reset filters</button>
       </div>
+      <fieldset class="classification-filters" hidden>
+        <legend>Table classifications <span class="filter-hint">(hidden by default)</span></legend>
+        <label class="classification-option"><input type="checkbox" value="personal"><span><strong>Personal</strong><small>Registry label: Personal</small></span></label>
+        <label class="classification-option"><input type="checkbox" value="self-made"><span><strong>Self-made chart</strong><small>Registry label: Self-made Chart Only</small></span></label>
+        <label class="classification-option"><input type="checkbox" value="others"><span><strong>Others</strong><small>General, Chart Event, BMS Event, Uploader, and other non-Personal/non-self-made labels</small></span></label>
+      </fieldset>
       <p id="count" role="status" hidden></p>
       <div class="column-labels" aria-hidden="true"><span>Table</span><span>Preservation</span><span>Status</span><span>Use</span></div>
       <ul class="entries" aria-label="Difficulty tables" role="list"></ul>
-      <div class="empty" hidden><p>No tables match your filters.</p><button class="button" type="button" id="reset">Clear filters</button></div>
+      <div class="empty" hidden><p id="empty-message">No tables match your filters.</p></div>
       <p class="source-credit">Source list: <a href="https://darksabun.club/table/tablelist.html" rel="noopener noreferrer" target="_blank">DARKSABUN Table List</a>. Names, symbols, and source URLs are attributed to that list.</p>
     </section>
   </main>

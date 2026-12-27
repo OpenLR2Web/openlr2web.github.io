@@ -32,13 +32,14 @@ class MetadataTests(unittest.TestCase):
     def test_success_etag_noop_and_last_good_preservation(self):
         raw_header=json.dumps({'name':'Fixture','symbol':'F','data_url':'data.json'}).encode()
         raw_data=json.dumps([{'title':'Synthetic','md5':'0'*32,'level':'1'}]).encode()
-        table={'id':'fixture','name':'Fixture','mode':'mirror','status':'link-only','sourceUrl':'https://tables.example/','sourceHeaderUrl':'https://tables.example/header.json'}
+        table={'id':'fixture','name':'Fixture','mode':'mirror','status':'link-only','sourceUrl':'https://tables.example/','sourceHeaderUrl':'https://tables.example/header.json','classification':'Personal'}
         def first_request(url,kind,max_bytes,etag=None,last_modified=None):
             if url.endswith('header.json'): return raw_header,200,{'ETag':'"h1"','Last-Modified':'Mon, 01 Jan 2024 00:00:00 GMT','Content-Type':'application/json'},url
             return raw_data,200,{'ETag':'"d1"','Last-Modified':'Mon, 01 Jan 2024 00:00:00 GMT','Content-Type':'application/json'},url
         with tempfile.TemporaryDirectory() as tmp, patch.object(sync_tables,'ROOT',Path(tmp)), patch.object(sync_tables,'safe_target',side_effect=lambda x:x), patch.object(sync_tables,'request',side_effect=first_request):
             self.assertEqual(sync_tables.process(table,'2026-01-01T00:00:00Z'),('fixture','available',True))
             self.assertTrue(table['archived'] is False)
+            self.assertEqual(table['classification'],'Personal')
             header_path=Path(tmp)/'tables/fixture/header.json'
             data_path=Path(tmp)/'tables/fixture'/Path(table['dataLocalUrl']).name
             self.assertEqual(json.loads(header_path.read_text())['data_url'],data_path.name)
