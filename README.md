@@ -8,11 +8,11 @@ The catalog follows the [DARKSABUN Table List](https://darksabun.club/table/tabl
 
 `archive` entries are one-time snapshots. `mirror` entries are eligible for weekly metadata refresh. The catalog contains chart metadata only; the site does not load chart files, music, video, images, or other media. Catalog update behavior and synthetic tests are in `scripts/sync_tables.py` and `scripts/test_sync_tables.py`.
 
-Each table page uses a standard `bmstable` reference to a stable local header. Successful data snapshots use immutable hash-addressed filenames. The updater follows the standard header reference and its `data_url`; it does not follow chart-row URLs. It uses bounded, credential-free public HTTP(S) requests, honors `robots.txt`, checks explicit redistribution restrictions, and preserves the last good local snapshot after transient errors. Archives are not refreshed after their first successful capture. Source names and links remain attributed to the DARKSABUN list.
+Each table page uses a standard `bmstable` reference to a stable local header. Successful data snapshots use immutable hash-addressed filenames. The updater follows the standard header reference and its `data_url`; it does not follow chart-row URLs. It uses bounded, credential-free public HTTP(S) requests, honors `robots.txt`, checks explicit redistribution restrictions, and preserves the last good local snapshot after transient errors. Archives are not refreshed after their first successful capture. The site credits the DARKSABUN list for table names and source links.
 
 ## Refresh and publish
 
-`.github/workflows/table-metadata.yml` runs every Monday at 03:00 UTC and supports manual runs. Manual modes are `deploy-only`, `sample` (five eligible rows), and `full`. GitHub Pages must use **GitHub Actions** as its source. The workflow tests the updater, optionally refreshes metadata, prepares one static artifact, and deploys that artifact. Refresh failures are reported while retaining verified local metadata.
+`.github/workflows/table-metadata.yml` runs every Monday at 03:00 UTC and supports manual runs. Manual modes are `deploy-only`, `sample` (five eligible rows), and `full`. GitHub Pages must use **GitHub Actions** as its source. The workflow tests the updater, optionally refreshes metadata, prepares one static artifact, and deploys that artifact. The workflow reports refresh failures and keeps verified local metadata.
 
 To update selected stable IDs locally:
 
