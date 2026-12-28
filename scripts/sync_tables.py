@@ -286,8 +286,8 @@ def render_entry_page(table):
     <section class="page-intro entry-intro">
       <p class="eyebrow">{html.escape(status)}</p>
       <h1>{name}</h1>
-{symbol_html}      <p class="lede">Chart metadata from this table snapshot. Chart files and media are not hosted or loaded here.</p>
-      <p class="source-credit">Original source: <a href="{source}" rel="noopener noreferrer" target="_blank">{source_text}</a></p>
+{symbol_html}      <p class="lede">Metadata from this table snapshot. Chart files and media are not hosted here.</p>
+      <p class="source-credit">Source: <a href="{source}" rel="noopener noreferrer" target="_blank">{source_text}</a></p>
     </section>
     <section class="chart-browser" aria-labelledby="chart-title">
       <h2 id="chart-title">Charts</h2>
@@ -305,7 +305,6 @@ def render_entry_page(table):
         </table>
       </div>
       <nav class="pagination" aria-label="Chart pages" hidden><button class="button" id="previous-page" type="button">Previous</button><span id="page-status" role="status"></span><button class="button" id="next-page" type="button">Next</button></nav>
-      <p class="source-credit">Metadata snapshot only. Row links, chart downloads, audio, video, and images are not loaded by this viewer.</p>
     </section>
   </main>
   <footer class="wrap footer"><span>OpenLR2 Web</span><a href="https://github.com/OpenLR2Web/openlr2web.github.io">GitHub</a></footer>

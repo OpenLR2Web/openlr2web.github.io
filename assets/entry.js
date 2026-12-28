@@ -73,7 +73,7 @@
     next.disabled = page >= pageCount - 1;
     pagination.hidden = filtered.length <= pageSize;
     tableWrap.hidden = filtered.length === 0;
-    if (!filtered.length) status.textContent = charts.length ? 'No charts match your search.' : 'This snapshot contains no chart rows.';
+    if (!filtered.length) status.textContent = charts.length ? 'No charts match your search.' : 'No charts in this snapshot.';
   }
   function renderLevelCounts() {
     const levels = new Map();
@@ -108,7 +108,7 @@
       renderLevelCounts();
       render();
     } catch (error) {
-      status.textContent = `Table metadata could not be loaded: ${error.message}`;
+      status.textContent = `Couldn't load table metadata: ${error.message}`;
     }
   }
   load();

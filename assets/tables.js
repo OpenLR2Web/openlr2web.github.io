@@ -108,4 +108,4 @@ document.querySelector('#reset').addEventListener('click', () => {
 fetch('/tables/catalog.json', {cache:'no-cache'})
   .then(response => { if (!response.ok) throw new Error(`Catalog request failed (${response.status})`); return response.json(); })
   .then(data => { if (data.schemaVersion !== 1 || !Array.isArray(data.tables)) throw new Error('Unsupported catalog format'); setup(data.tables); })
-  .catch(error => { count.hidden = false; count.textContent = `Catalog could not be loaded: ${error.message}`; empty.hidden = false; headings.hidden = true; });
+  .catch(error => { count.hidden = false; count.textContent = `Couldn't load the catalog: ${error.message}`; empty.hidden = false; headings.hidden = true; });
