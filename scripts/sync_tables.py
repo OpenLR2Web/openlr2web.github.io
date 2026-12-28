@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch standard BMS table metadata only; never follows row URLs or downloads chart/media files."""
 from __future__ import annotations
-import argparse, concurrent.futures, datetime as dt, hashlib, html, html.parser, ipaddress
+import argparse, concurrent.futures, csv, datetime as dt, hashlib, html, html.parser, io, ipaddress
 import json, os, re, socket, sys, tempfile, threading, time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -49,6 +49,8 @@ def safe_target(value):
 class SafeRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         safe_target(newurl)
+        if urlparse(req.full_url).hostname == 'web.archive.org' and urlparse(newurl).hostname != 'web.archive.org':
+            raise SourceError('archive replay redirected outside the archive')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 opener=build_opener(SafeRedirect())
@@ -96,8 +98,9 @@ def request(url,kind,max_bytes,etag=None,last_modified=None,check_robots=True):
             with opener.open(req,timeout=TIMEOUT) as res:
                 final=safe_target(res.geturl()); status=res.status
                 ctype=res.headers.get('Content-Type','').lower()
-                if kind in ('html','landing') and not ('text/html' in ctype or 'application/xhtml+xml' in ctype or (kind=='landing' and ('json' in ctype or 'text/plain' in ctype))): raise SourceError(f'landing response is not HTML ({ctype or "missing content type"})')
+                if kind in ('html','landing') and not ('text/html' in ctype or 'application/xhtml+xml' in ctype or (kind=='landing' and any(x in ctype for x in ('json','text/plain','application/octet-stream')))): raise SourceError(f'landing response is not HTML/JSON ({ctype or "missing content type"})')
                 if kind=='json' and not any(x in ctype for x in ('json','text/plain','application/octet-stream')): raise SourceError(f'JSON response has unexpected content type {ctype}')
+                if kind=='csv' and not any(x in ctype for x in ('csv','text/plain')): raise SourceError(f'CSV response has unexpected content type {ctype}')
                 size=res.headers.get('Content-Length')
                 if size and int(size)>max_bytes: raise SourceError(f'{kind} payload exceeds {max_bytes} byte limit')
                 body=res.read(max_bytes+1)
@@ -161,22 +164,74 @@ def parse_json(raw):
     if not isinstance(value,(dict,list)): raise SourceError('table JSON root must be object or array')
     return value
 
+def metadata_reference(base, reference):
+    """Resolve metadata inside an archive replay without escaping to a live source."""
+    reference=html.unescape(reference.strip())
+    p=urlparse(base)
+    if p.hostname!='web.archive.org': return urljoin(base,reference)
+    capture=re.match(r'^/web/(\d{8,14}(?:[a-z_]+)?)/(https?://.+)$',p.path,re.I)
+    if not capture: raise SourceError('archive capture URL is not recognized')
+    if reference.startswith('/web/') or urlparse(reference).hostname=='web.archive.org':
+        return urljoin(base,reference)
+    stamp,original=capture.groups()
+    if p.query: original+='?'+p.query
+    target=urljoin(original,reference)
+    if not valid_url(target): raise SourceError('archive metadata reference is not HTTP(S)')
+    return 'https://web.archive.org/web/'+stamp+'/'+target
+
+def verified_chart_data(value):
+    """Only synthesize a header for a real set of identifiable chart metadata."""
+    if isinstance(value,dict):
+        value=next((value[k] for k in ('data','items') if isinstance(value.get(k),list)),None)
+    if not isinstance(value,list) or not value: raise NoStandardHeader('direct data is not a nonempty chart list')
+    for row in value:
+        if not isinstance(row,dict) or not re.fullmatch(r'[0-9a-fA-F]{32}',str(row.get('md5',''))) or row.get('level') in (None,''):
+            raise NoStandardHeader('direct data is missing a verified MD5 or level')
+    return value
+
+def sheet_chart_data(raw):
+    """Read only explicit MD5/level/title/artist columns; never follow row links."""
+    reader=csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
+    names={str(n).strip().casefold():n for n in (reader.fieldnames or [])}
+    def field(*aliases): return next((names[a.casefold()] for a in aliases if a.casefold() in names),None)
+    md5=field('md5','md5 hash','bms md5'); level=field('level','難易度','レベル'); title=field('title','曲名','タイトル'); artist=field('artist','アーティスト','作者')
+    if not md5 or not level: raise NoStandardHeader('spreadsheet has no explicit MD5/level columns')
+    rows=[]
+    for row in reader:
+        if not any(str(v or '').strip() for v in row.values()): continue
+        record={'md5':str(row.get(md5) or '').strip().lower(),'level':str(row.get(level) or '').strip()}
+        if title: record['title']=str(row.get(title) or '').strip()
+        if artist: record['artist']=str(row.get(artist) or '').strip()
+        rows.append(record)
+    return verified_chart_data(rows)
+
+def direct_header(table,data_url):
+    return {'name':table['name'],'symbol':table.get('symbol') or '', 'data_url':data_url}
+
 def discover(table):
     source=table.get('sourceUrl')
     safe_target(source)
     if table.get('sourceHeaderUrl'): return table['sourceHeaderUrl'],None
+    if table.get('sourceKind')=='google-sheet-csv':
+        url=table.get('metadataUrl'); safe_target(url)
+        if urlparse(source).hostname!='docs.google.com' or urlparse(url).hostname!='docs.google.com': raise SourceError('sheet metadata source must be Google Docs')
+        body,status,headers,final=request(url,'csv',MAX_DATA)
+        if status!=200 or body is None: raise SourceError('sheet returned no data')
+        data=sheet_chart_data(body)
+        return None,(final,headers,(json.dumps(data,ensure_ascii=False)+'\n').encode())
     body,status,headers,final=request(source,'landing',MAX_HTML)
     if status!=200 or body is None: raise SourceError('landing page returned no body')
     ctype=headers.get('Content-Type','').lower()
-    if 'json' in ctype or 'text/plain' in ctype:
+    if any(x in ctype for x in ('json','text/plain','application/octet-stream')):
         direct=parse_json(body)
-        if isinstance(direct,dict) and any(k in direct for k in ('data_url','dataUrl')): return source,headers
-        raise NoStandardHeader('source is JSON but not a standard BMS table header')
+        if isinstance(direct,dict) and any(k in direct for k in ('data_url','dataUrl')): return final,headers
+        data=verified_chart_data(direct)
+        return None,(final,headers,(json.dumps(data,ensure_ascii=False)+'\n').encode())
     parser=PageParser(); parser.feed(body.decode('utf-8','replace'))
     restriction=explicit_restriction(' '.join(parser.visible))
     if restriction: raise Restricted('explicit source restriction matched '+restriction)
     for link in parser.terms[:3]:
-        terms_url=urljoin(final,html.unescape(link))
+        terms_url=metadata_reference(final,link)
         try:
             tbody,tstatus,_,_=request(terms_url,'html',MAX_HTML)
             if tstatus==200 and tbody:
@@ -186,7 +241,7 @@ def discover(table):
         except Restricted: raise
         except SourceError: pass
     if not parser.header: raise NoStandardHeader('no standard bmstable meta reference found')
-    header_url=urljoin(final,html.unescape(parser.header))
+    header_url=metadata_reference(final,parser.header)
     safe_target(header_url)
     return header_url,headers
 
@@ -194,7 +249,7 @@ def header_data_url(header,header_url):
     if not isinstance(header,dict): raise SourceError('standard header JSON must be an object')
     key=next((k for k in ('data_url','dataUrl') if isinstance(header.get(k),str)),None)
     if not key: raise SourceError('header JSON has no data_url')
-    url=urljoin(header_url,header[key])
+    url=metadata_reference(header_url,header[key])
     if not valid_url(url) or Path(urlparse(url).path.lower()).suffix in MEDIA_SUFFIXES: raise SourceError('header data_url is not a public table JSON URL')
     return key,url
 
@@ -204,7 +259,7 @@ def localize_header(header,key,local_data):
 def render_entry_page(table):
     """Keep the standard BMS metadata reference while providing a safe HTML viewer."""
     ident=html.escape(table['id'],quote=True)
-    name=html.escape(str(table.get('name') or table['id']))
+    name=html.escape(str(table.get('displayName') or table.get('name') or table['id']))
     source=html.escape(str(table.get('sourceUrl') or ''),quote=True)
     source_text=html.escape(str(table.get('sourceUrl') or ''))
     status='Archived snapshot' if table.get('mode')=='archive' else 'Weekly mirror'
@@ -269,29 +324,40 @@ def fetch_payload(url,cache_etag=None,cache_modified=None):
 def process(table,stamp):
     previous={k:table.get(k) for k in ('status','sourceHeaderUrl','sourceDataUrl','dataSha256','headerSha256','useUrl','headerContentType','dataContentType','redistribution')}
     if table['mode']=='archive' and table.get('archived'): return table['id'],'archived-immutable',False
+    if table.get('supersededBy'): return table['id'],'link-only',False
     try:
-        header_url,_=discover(table)
+        header_url,direct=discover(table)
         table['redistribution']='source-page-checked-no-explicit-ban'
         table['sourceHeaderUrl']=header_url
-        safe_target(header_url)
-        header_cache_ok=table.get('sourceHeaderFinalUrl')==header_url
-        hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER,table.get('headerEtag') if header_cache_ok else None,table.get('headerLastModified') if header_cache_ok else None)
-        if hs==304:
-            snap=table.get('snapshotId')
-            old=ROOT/'tables'/table['id']/f'header-source-{snap}.json' if snap else None
-            if not old or not old.exists(): hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER)
-            else: hb=old.read_bytes(); hfinal=header_url
-        header=parse_json(hb)
-        key,data_url=header_data_url(header,hfinal)
+        if header_url is None:
+            data_url,dh,db=direct; dfinal=data_url;hfinal=None;hh={};key='data_url'
+            header=direct_header(table,data_url)
+            hb=(json.dumps(header,ensure_ascii=False)+'\n').encode()
+            table['generatedHeader']=True
+        else:
+            safe_target(header_url)
+            header_cache_ok=table.get('sourceHeaderFinalUrl')==header_url
+            hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER,table.get('headerEtag') if header_cache_ok else None,table.get('headerLastModified') if header_cache_ok else None)
+            if hs==304:
+                snap=table.get('snapshotId')
+                old=ROOT/'tables'/table['id']/f'header-source-{snap}.json' if snap else None
+                if not old or not old.exists(): hb,hs,hh,hfinal=request(header_url,'json',MAX_HEADER)
+                else: hb=old.read_bytes(); hfinal=header_url
+            header=parse_json(hb)
+            key,data_url=header_data_url(header,hfinal)
+            data_cache_ok=table.get('sourceDataFinalUrl')==data_url
+            db,ds,dh,dfinal=request(data_url,'json',MAX_DATA,table.get('dataEtag') if data_cache_ok else None,table.get('dataLastModified') if data_cache_ok else None)
+            if ds==304:
+                oldpath=ROOT/'tables'/table['id']/f'data-{table.get("dataSha256","")[:16]}.json'
+                if not table.get('dataSha256') or not oldpath.exists(): db,ds,dh,dfinal=request(data_url,'json',MAX_DATA)
+                else: db=oldpath.read_bytes(); dfinal=data_url
+            table.pop('generatedHeader',None)
         table['sourceDataUrl']=data_url
-        data_cache_ok=table.get('sourceDataFinalUrl')==data_url
-        db,ds,dh,dfinal=request(data_url,'json',MAX_DATA,table.get('dataEtag') if data_cache_ok else None,table.get('dataLastModified') if data_cache_ok else None)
-        if ds==304:
-            oldpath=ROOT/'tables'/table['id']/f'data-{table.get("dataSha256","")[:16]}.json'
-            if not table.get('dataSha256') or not oldpath.exists(): db,ds,dh,dfinal=request(data_url,'json',MAX_DATA)
-            else: db=oldpath.read_bytes(); dfinal=data_url
         data=parse_json(db)
         if not data_shape_ok(data): raise SourceError('data JSON is not a standard table/course array')
+        if not table.get('symbol') and isinstance(header.get('symbol'),str) and header['symbol'].strip():
+            table['symbol']=header['symbol'].strip()
+            table['displayName']=f'[{table["symbol"]}] {table["name"]}'+(f' ({table["easyName"]})' if table.get('easyName') else '')
         data_hash=hashlib.sha256(db).hexdigest(); header_hash=hashlib.sha256(hb).hexdigest()
         header_ct=hh.get('Content-Type') or table.get('headerContentType')
         data_ct=dh.get('Content-Type') or table.get('dataContentType')
@@ -320,8 +386,9 @@ def process(table,stamp):
         else:
             table['previousDataLocalUrl']=None
         atomic_bytes(folder/'index.html',render_entry_page(table).encode())
-        changed=(previous['status']!='available' or previous['sourceHeaderUrl']!=header_url or previous['sourceDataUrl']!=data_url or previous['dataSha256']!=data_hash or previous['headerSha256']!=header_hash or previous['useUrl']!=f'/tables/{table["id"]}/' or previous['headerContentType']!=header_ct or previous['dataContentType']!=data_ct or previous['redistribution']!='source-page-checked-no-explicit-ban')
+        changed=(previous['status']!='available' or table.get('sourceStatus') not in (None,'available') or previous['sourceHeaderUrl']!=header_url or previous['sourceDataUrl']!=data_url or previous['dataSha256']!=data_hash or previous['headerSha256']!=header_hash or previous['useUrl']!=f'/tables/{table["id"]}/' or previous['headerContentType']!=header_ct or previous['dataContentType']!=data_ct or previous['redistribution']!='source-page-checked-no-explicit-ban')
         table.update({'status':'available','lastError':None,'archived':table['mode']=='archive','snapshotId':pair,'dataSha256':data_hash,'headerSha256':header_hash,'dataLocalUrl':f'/tables/{table["id"]}/{data_name}','headerUrlLocal':f'/tables/{table["id"]}/header.json','useUrl':f'/tables/{table["id"]}/','sourceHeaderFinalUrl':hfinal,'sourceDataFinalUrl':dfinal,'headerContentType':header_ct,'dataContentType':data_ct})
+        table.pop('sourceStatus',None)
         if changed:
             table.update({'updatedAt':stamp,'lastAttemptAt':stamp,'lastSuccessAt':stamp,'headerEtag':hh.get('ETag') or table.get('headerEtag'),'headerLastModified':hh.get('Last-Modified') or table.get('headerLastModified'),'dataEtag':dh.get('ETag') or table.get('dataEtag'),'dataLastModified':dh.get('Last-Modified') or table.get('dataLastModified')})
         # Explicitly report unused row URLs: nothing in data JSON is dereferenced.
@@ -329,17 +396,26 @@ def process(table,stamp):
     except Restricted as e:
         error=str(e); classification='prohibited' if 'explicit' in error else 'robots-blocked' if 'robots' in error else 'access-denied'
         changed=table.get('status')!='restricted' or table.get('lastError')!=error or table.get('redistribution')!=classification
-        if changed: table.update({'status':'restricted','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
+        if changed: table.update({'status':'restricted','sourceStatus':'restricted','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
         return table['id'],'restricted',changed
     except NoStandardHeader as e:
         error=str(e); classification='source-page-checked-no-explicit-ban'
-        changed=table.get('status')!='link-only' or table.get('lastError')!=error or table.get('redistribution')!=classification
-        if changed: table.update({'status':'link-only','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
+        status='available' if has_last_good(table) else 'link-only'
+        changed=table.get('status')!=status or table.get('sourceStatus')!='link-only' or table.get('lastError')!=error or table.get('redistribution')!=classification
+        if changed: table.update({'status':status,'sourceStatus':'link-only','lastAttemptAt':stamp,'lastError':error,'redistribution':classification})
         return table['id'],'link-only',changed
     except Exception as e:
-        error=str(e)[:500]; changed=table.get('status')!='unavailable' or table.get('lastError')!=error
-        if changed: table.update({'status':'unavailable','lastAttemptAt':stamp,'lastError':error})
+        error=str(e)[:500]; status='available' if has_last_good(table) else 'unavailable'
+        changed=table.get('status')!=status or table.get('sourceStatus')!='unavailable' or table.get('lastError')!=error
+        if changed: table.update({'status':status,'sourceStatus':'unavailable','lastAttemptAt':stamp,'lastError':error})
         return table['id'],'unavailable',changed
+
+def has_last_good(table):
+    if not table.get('lastSuccessAt') or not table.get('dataSha256') or table.get('redistribution') in ('prohibited','robots-blocked','access-denied'):
+        return False
+    folder=ROOT/'tables'/table['id']
+    data=folder/f'data-{table["dataSha256"][:16]}.json'
+    return (folder/'header.json').is_file() and data.is_file() and hashlib.sha256(data.read_bytes()).hexdigest()==table['dataSha256']
 
 def diverse_order(tables):
     # Round-robin distinct source hosts in the initial batch so tests cover different platforms.
@@ -350,11 +426,11 @@ def diverse_order(tables):
         else: rest.append(table)
     return first+rest
 
-def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False):
-    stamp=now(); candidates=[t for t in catalog['tables'] if not (t['mode']=='archive' and t.get('archived'))]
+def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False,only=None):
+    stamp=now(); candidates=[t for t in catalog['tables'] if not (t['mode']=='archive' and t.get('archived')) and not t.get('supersededBy') and (only is None or t['id'] in only)]
     if retry_transient:
         markers=('DNS lookup failed','timed out','timeout','payload exceeds')
-        candidates=[t for t in candidates if t.get('status')=='unavailable' and any(m in (t.get('lastError') or '') for m in markers)]
+        candidates=[t for t in candidates if (t.get('sourceStatus') or t.get('status'))=='unavailable' and any(m in (t.get('lastError') or '') for m in markers)]
     candidates=diverse_order(candidates)
     if limit: candidates=candidates[:limit]
     changed=False; results=[]
@@ -366,9 +442,10 @@ def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False):
     return changed,results
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('--catalog',type=Path,default=CATALOG); ap.add_argument('--limit',type=int); ap.add_argument('--workers',type=int,default=MAX_WORKERS); ap.add_argument('--retry-transient',action='store_true'); args=ap.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('--catalog',type=Path,default=CATALOG); ap.add_argument('--limit',type=int); ap.add_argument('--workers',type=int,default=MAX_WORKERS); ap.add_argument('--retry-transient',action='store_true'); ap.add_argument('--only',nargs='+',help='Refresh the specified stable table IDs only'); args=ap.parse_args()
     catalog=json.loads(args.catalog.read_text(encoding='utf-8'))
-    changed,results=sync(catalog,args.limit,max(1,min(8,args.workers)),args.retry_transient)
+    if args.only and not set(args.only)<=set(t['id'] for t in catalog['tables']): ap.error('unknown table ID in --only')
+    changed,results=sync(catalog,args.limit,max(1,min(8,args.workers)),args.retry_transient,set(args.only) if args.only else None)
     if changed: atomic_json(args.catalog,catalog)
     counts={}
     for _,s in results: counts[s]=counts.get(s,0)+1

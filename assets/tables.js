@@ -37,31 +37,33 @@ function addText(parent, tag, className, value) {
 function renderTable(table) {
   const row = document.createElement('li');
   row.className = 'entry';
-  row.dataset.name = table.name.toLocaleLowerCase();
+  const displayName = table.displayName || `${table.symbol ? `[${table.symbol}] ` : ''}${table.name}${table.easyName ? ` (${table.easyName})` : ''}`;
+  row.dataset.name = `${displayName} ${table.name} ${table.easyName || ''}`.toLocaleLowerCase();
   row.dataset.mode = table.mode;
   row.dataset.category = table.category;
   row.dataset.classification = classificationGroup(table.classification);
   const name = document.createElement('div'); name.className = 'entry-name';
-  addText(name, 'h3', '', table.name);
-  if (table.symbol) addText(name, 'span', 'symbol', `Symbol: ${table.symbol}`);
+  addText(name, 'h3', '', displayName);
   row.append(name);
   const preservation = document.createElement('div');
   addText(preservation, 'span', `mode ${table.mode}`, table.mode === 'archive' ? 'Archive' : 'Mirror');
-  addText(preservation, 'span', 'cadence', table.mode === 'archive' ? 'One-time snapshot' : 'Weekly refresh');
+  addText(preservation, 'span', 'cadence', table.supersededBy ? 'Legacy source' : table.mode === 'archive' ? 'One-time snapshot' : 'Weekly refresh');
   row.append(preservation);
   const status = document.createElement('div');
-  const statusLabel = table.status === 'available' ? (table.mode === 'archive' ? 'Archived snapshot' : 'Mirrored') : table.status === 'restricted' ? 'Source restricted' : table.status === 'unavailable' ? 'Source unavailable' : 'Original source';
+  const stale = table.status === 'available' && table.sourceStatus && table.sourceStatus !== 'available';
+  const statusLabel = stale ? 'Last good snapshot' : table.status === 'available' ? (table.mode === 'archive' ? 'Archived snapshot' : 'Mirrored') : table.status === 'restricted' ? 'Source restricted' : table.status === 'unavailable' ? 'Source unavailable' : 'Original source';
   addText(status, 'span', `entry-status status-${table.status}`, statusLabel);
-  if (table.lastError && table.status !== 'available') addText(status, 'span', 'cadence', table.lastError);
+  if (table.lastError && (table.status !== 'available' || stale)) addText(status, 'span', 'cadence', table.lastError);
   if (table.classification) addText(status, 'span', 'cadence', table.classification);
   row.append(status);
   const action = document.createElement('div'); action.className = 'entry-action';
-  const url = safeHttpUrl(table.useUrl || table.sourceUrl);
-  if (url) {
-    const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-    link.textContent = url.startsWith('/tables/') ? (table.mode === 'archive' ? 'Open snapshot' : 'Open mirror') : 'Open source';
-    action.append(link);
-  } else action.textContent = 'Source link unavailable';
+  function addLink(value,label) {
+    const url=safeHttpUrl(value); if (!url) return false;
+    const link=document.createElement('a'); link.className='button entry-link'; link.href=url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent=label; action.append(link); return true;
+  }
+  const localUrl=safeHttpUrl(table.useUrl);
+  if (table.status === 'available' && localUrl?.startsWith('/tables/')) addLink(localUrl,table.mode === 'archive' ? 'Open Snapshot' : 'Open Mirror');
+  if (!addLink(table.sourceUrl,'Open Source') && !action.children.length) action.textContent='Source link unavailable';
   row.append(action);
   return row;
 }

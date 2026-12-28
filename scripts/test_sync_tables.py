@@ -17,6 +17,36 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(p.header,'../header.json')
         self.assertEqual(sync_tables.header_data_url({'data_url':'../data.json'},'https://tables.example/a/header.json'),('data_url','https://tables.example/data.json'))
 
+    def test_archive_references_remain_in_replay(self):
+        base='https://web.archive.org/web/20200306160849/http://example.org/a/table.html'
+        self.assertEqual(sync_tables.metadata_reference(base,'../header.json'),'https://web.archive.org/web/20200306160849/http://example.org/header.json')
+        self.assertEqual(sync_tables.metadata_reference(base,'https://cdn.example/data.json'),'https://web.archive.org/web/20200306160849/https://cdn.example/data.json')
+        self.assertEqual(sync_tables.metadata_reference(base,'/web/20200306160900/http://example.org/data.json'),'https://web.archive.org/web/20200306160900/http://example.org/data.json')
+
+    def test_discover_direct_standard_json_header(self):
+        url='https://example.org/header.json'
+        raw=b'{"name":"Fixture","data_url":"data.json"}'
+        with patch.object(sync_tables,'safe_target',side_effect=lambda x:x), patch.object(sync_tables,'request',return_value=(raw,200,{'Content-Type':'application/json'},url)):
+            self.assertEqual(sync_tables.discover({'sourceUrl':url})[0],url)
+
+    def test_direct_data_only_requires_real_hash_and_level(self):
+        url='https://example.org/data.json'
+        raw=json.dumps([{'md5':'1'*32,'level':'7','title':'Synthetic'}]).encode()
+        row={'id':'direct','name':'Synthetic','symbol':'S','mode':'archive','status':'unavailable','sourceUrl':url}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync_tables,'ROOT',Path(tmp)), patch.object(sync_tables,'safe_target',side_effect=lambda x:x), patch.object(sync_tables,'request',return_value=(raw,200,{'Content-Type':'application/json'},url)):
+            self.assertEqual(sync_tables.process(row,'now'),('direct','available',True))
+            self.assertTrue(row['generatedHeader']); self.assertIsNone(row['sourceHeaderUrl']); self.assertEqual(row['sourceDataUrl'],url)
+            header=json.loads((Path(tmp)/'tables/direct/header.json').read_text()); self.assertTrue(header['data_url'].startswith('data-'))
+            self.assertTrue(row['archived'])
+        for invalid in ([{'title':'not identifiable','level':'1'}],[{'md5':'1'*32}],{'message':'not metadata'}):
+            with self.assertRaises(sync_tables.NoStandardHeader): sync_tables.verified_chart_data(invalid)
+
+    def test_sheet_only_explicit_verified_columns(self):
+        good=('MD5,難易度,曲名,アーティスト,url\n'+'2'*32+',7,Synthetic,Fixture,https://example.org/never-follow.zip\n').encode()
+        self.assertEqual(sync_tables.sheet_chart_data(good),[{'md5':'2'*32,'level':'7','title':'Synthetic','artist':'Fixture'}])
+        for raw in (b'Title,Level\nDummy,1\n',b'MD5,Level\nunknown,1\n'):
+            with self.assertRaises(sync_tables.NoStandardHeader): sync_tables.sheet_chart_data(raw)
+
     def test_restriction_and_data_shape(self):
         self.assertTrue(sync_tables.explicit_restriction('無断転載禁止'))
         self.assertTrue(sync_tables.explicit_restriction('Redistribution is prohibited'))
@@ -54,6 +84,8 @@ class MetadataTests(unittest.TestCase):
             with patch.object(sync_tables,'request',side_effect=sync_tables.SourceError('fixture outage')):
                 ident,status,changed=sync_tables.process(table,'2026-01-03T00:00:00Z')
             self.assertEqual((ident,status,changed),('fixture','unavailable',True))
+            self.assertEqual(table['status'],'available')
+            self.assertEqual(table['sourceStatus'],'unavailable')
             self.assertEqual(table['lastSuccessAt'],good_success)
             self.assertEqual(table['useUrl'],'/tables/fixture/')
             self.assertEqual(data_path.read_bytes(),good_data)
