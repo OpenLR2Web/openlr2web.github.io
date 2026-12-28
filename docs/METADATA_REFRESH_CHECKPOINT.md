@@ -14,9 +14,11 @@ The supplied capture references are:
 - `table-51`: `f55fa460cbb31078779d33185e7ff741e5208fff` header; Wayback replay candidate in catalog.
 - `obj-seojoon`: `03882d74afef024516d89407bd6253f4794cceb5` header; Wayback replay candidate in catalog.
 
-## Unverified K-SPIN data removed
+## One-time K-SPIN snapshot
 
-Removed the candidate K-SPIN entry and its local metadata files. Its source URL used a moving GitHub `master` path and had no capture date, so it did not meet the historical snapshot requirement.
+The user clarified that K-SPIN was authorized as a one-time capture from its current raw GitHub source. Its 170 rows were retrieved on 2026-12-28 and verified byte-for-byte against immutable source commit `2c7f52a19d5495689ee951d60644e33922c45daf`. Header/data Git blob IDs are `cea8a1e332c469cf3e9ff5fa64863b4f1c63920e` and `11c9dded253fd9eef0468905c750e03d9503bd5f`; data/header SHA-256 values are `f9e5cf3fc512b7eee4655981fb88eae14475fa4c596517273b9c0c55a2b04834` and `23c194b8224a538f19b734de0ccda9e6d007bc061eb3e81c72c63241ade8fb0a`. The catalog records the exact retrieval timestamp and pinned commit URLs. This is a current one-time capture, not a historical Wayback claim.
+
+The 38 previously successful archives retain their local headers, source headers, and JSON data files byte-for-byte. Two generated presentation entry pages (Normal 1 and Insane 1) update display labels only.
 
 ## Verification
 
