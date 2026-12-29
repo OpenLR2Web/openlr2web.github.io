@@ -6,6 +6,23 @@ from unittest.mock import patch
 import sync_tables
 
 class MetadataTests(unittest.TestCase):
+    def test_persistent_source_supplement_is_idempotent_and_preserves_runtime_state(self):
+        catalog={'tables':[{'id':'5keys-aery','name':'Old label','mode':'mirror','status':'available','dataSha256':'keep-me'}]}
+        catalog['tables'].append({'id':'aery','name':'Aery','mode':'mirror','status':'available','dataSha256':'legacy-kept'})
+        supplement={'schemaVersion':1,'aliases':[{'id':'aery','supersededBy':'5keys-aery'}],'tables':[
+            {'id':'5keys-aery','name':'5KEYS AERY','mode':'mirror','sourceUrl':'https://asumatoki.kr/','sourceHeaderUrl':'https://asumatoki.kr/table/aery/header.json','sourceDataUrl':'https://5aery.com/table/aery/data.json','category':'SP','classification':'Personal','symbol':'⑤'},
+            {'id':'stella-uploader-full','name':'Stella Uploader (Full)','mode':'mirror','sourceUrl':'https://stellabms.xyz/upload_full.html','sourceHeaderUrl':'https://stellabms.xyz/header_upload_full.json','sourceDataUrl':'https://stellabms.xyz/score_upload_full.json','category':'etc','classification':'Uploader','symbol':'sU'}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'source-supplement.json'; path.write_text(json.dumps(supplement),encoding='utf-8')
+            self.assertTrue(sync_tables.merge_source_supplement(catalog,path))
+            self.assertEqual(sync_tables.merge_source_supplement(catalog,path),False)
+        self.assertEqual([t['id'] for t in catalog['tables']],['5keys-aery','aery','stella-uploader-full'])
+        self.assertEqual(catalog['tables'][0]['dataSha256'],'keep-me')
+        self.assertEqual(catalog['tables'][1]['supersededBy'],'5keys-aery')
+        self.assertEqual(catalog['tables'][1]['status'],'link-only')
+        self.assertEqual(catalog['tables'][1]['dataSha256'],'legacy-kept')
+        self.assertEqual(catalog['tables'][2]['useUrl'],'/tables/stella-uploader-full/')
+
     def test_url_and_media_guards(self):
         self.assertTrue(sync_tables.valid_url('https://example.org/table.html'))
         for value in ('javascript:alert(1)','https://user:pass@example.org/table','ftp://example.org/table'):

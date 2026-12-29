@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "aliases": [
+    {
+      "id": "aery",
+      "supersededBy": "5keys-aery"
+    }
+  ],
+  "tables": [
+    {
+      "id": "5keys-aery",
+      "name": "5KEYS AERY",
+      "mode": "mirror",
+      "sourceUrl": "https://asumatoki.kr/",
+      "sourceHeaderUrl": "https://asumatoki.kr/table/aery/header.json",
+      "sourceDataUrl": "https://5aery.com/table/aery/data.json",
+      "category": "SP",
+      "classification": "Personal",
+      "symbol": "⑤",
+      "sourceComment": "",
+      "sourceDate": null
+    },
+    {
+      "id": "stella-uploader-full",
+      "name": "Stella Uploader (Full)",
+      "mode": "mirror",
+      "sourceUrl": "https://stellabms.xyz/upload_full.html",
+      "sourceHeaderUrl": "https://stellabms.xyz/header_upload_full.json",
+      "sourceDataUrl": "https://stellabms.xyz/score_upload_full.json",
+      "category": "etc",
+      "classification": "Uploader",
+      "symbol": "sU",
+      "sourceComment": "",
+      "sourceDate": null
+    }
+  ]
+}

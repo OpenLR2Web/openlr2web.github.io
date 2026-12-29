@@ -11,6 +11,7 @@ import urllib.robotparser
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'tables' / 'catalog.json'
+SOURCE_SUPPLEMENT = ROOT / 'tables' / 'source-supplement.json'
 MAX_HTML = 8_000_000
 MAX_HEADER = 256_000
 MAX_DATA = 16_000_000
@@ -425,6 +426,43 @@ def diverse_order(tables):
         else: rest.append(table)
     return first+rest
 
+def merge_source_supplement(catalog, path=SOURCE_SUPPLEMENT):
+    """Merge durable public metadata sources into the catalog before a sync."""
+    if not path.is_file():
+        return False
+    supplement=json.loads(path.read_text(encoding='utf-8'))
+    if supplement.get('schemaVersion') != 1 or not isinstance(supplement.get('tables'),list) or not isinstance(supplement.get('aliases',[]),list):
+        raise SourceError('source supplement must use schemaVersion 1, a tables array, and an optional aliases array')
+    fields=('name','mode','sourceUrl','sourceHeaderUrl','sourceDataUrl','category','classification','symbol','sourceComment','sourceDate')
+    by_id={table['id']:table for table in catalog['tables']}
+    changed=False
+    for source in supplement['tables']:
+        ident=source.get('id','')
+        if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*',ident):
+            raise SourceError(f'invalid supplement ID: {ident!r}')
+        if source.get('mode')!='mirror':
+            raise SourceError(f'supplement source {ident} must be a mirror')
+        for key in ('sourceUrl','sourceHeaderUrl','sourceDataUrl'):
+            if not valid_url(source.get(key)):
+                raise SourceError(f'supplement source {ident} has invalid {key}')
+        table=by_id.get(ident)
+        if table is None:
+            table={'id':ident,'status':'link-only','archived':False,'useUrl':f'/tables/{ident}/'}
+            catalog['tables'].append(table); by_id[ident]=table; changed=True
+        for key in fields:
+            if key in source and table.get(key)!=source[key]:
+                table[key]=source[key]; changed=True
+    for alias in supplement.get('aliases',[]):
+        ident=alias.get('id',''); canonical=alias.get('supersededBy','')
+        if ident not in by_id or canonical not in by_id or ident==canonical:
+            raise SourceError(f'alias must map an existing ID to another existing ID: {ident!r} -> {canonical!r}')
+        table=by_id[ident]
+        if table.get('supersededBy')!=canonical:
+            table['supersededBy']=canonical; changed=True
+        if table.get('status')!='link-only':
+            table['status']='link-only'; changed=True
+    return changed
+
 def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False,only=None):
     stamp=now(); candidates=[t for t in catalog['tables'] if not (t['mode']=='archive' and t.get('archived')) and not t.get('supersededBy') and (only is None or t['id'] in only)]
     if retry_transient:
@@ -443,9 +481,10 @@ def sync(catalog,limit=None,workers=MAX_WORKERS,retry_transient=False,only=None)
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--catalog',type=Path,default=CATALOG); ap.add_argument('--limit',type=int); ap.add_argument('--workers',type=int,default=MAX_WORKERS); ap.add_argument('--retry-transient',action='store_true'); ap.add_argument('--only',nargs='+',help='Refresh the specified stable table IDs only'); args=ap.parse_args()
     catalog=json.loads(args.catalog.read_text(encoding='utf-8'))
+    supplement_changed=merge_source_supplement(catalog, SOURCE_SUPPLEMENT)
     if args.only and not set(args.only)<=set(t['id'] for t in catalog['tables']): ap.error('unknown table ID in --only')
     changed,results=sync(catalog,args.limit,max(1,min(8,args.workers)),args.retry_transient,set(args.only) if args.only else None)
-    if changed: atomic_json(args.catalog,catalog)
+    if changed or supplement_changed: atomic_json(args.catalog,catalog)
     counts={}
     for _,s in results: counts[s]=counts.get(s,0)+1
     print(json.dumps({'processed':len(results),'counts':counts},ensure_ascii=False))

@@ -12,7 +12,7 @@ Each table page uses a standard `bmstable` reference to a stable local header. S
 
 ## Refresh and publish
 
-`.github/workflows/table-metadata.yml` runs every Monday at 03:00 UTC and supports manual runs. Manual modes are `deploy-only`, `sample` (five eligible rows), and `full`. GitHub Pages must use **GitHub Actions** as its source. The workflow tests the updater, optionally refreshes metadata, prepares one static artifact, and deploys that artifact. The workflow reports refresh failures and keeps verified local metadata.
+`.github/workflows/table-metadata.yml` runs every Monday at 03:00 UTC and supports manual runs. Manual modes are `deploy-only`, `sample` (five eligible rows), and `full`. `tables/source-supplement.json` keeps supported public sources that are absent from the DARKSABUN list in weekly runs. GitHub Pages must use **GitHub Actions** as its source. The workflow tests the updater, optionally refreshes metadata, prepares one static artifact, and deploys that artifact. The workflow reports refresh failures and keeps verified local metadata.
 
 To update selected stable IDs locally:
 
