@@ -67,7 +67,10 @@ jobs:
       - name: Prepare static Pages artifact
         run: |
           mkdir -p _site
-          cp -a .nojekyll index.html game assets tables _site/
+          # /game/ is the project Pages route owned by OpenLR2Web/game.
+          # Keep the organization root deployment from publishing a stale
+          # placeholder over that separately deployed app.
+          cp -a .nojekyll index.html assets tables _site/
       - name: Upload static artifact for deployment job
         uses: actions/upload-artifact@v4
         with:

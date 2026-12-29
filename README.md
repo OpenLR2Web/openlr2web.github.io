@@ -1,6 +1,6 @@
 # OpenLR2 Web site
 
-Static GitHub Pages site: [openlr2web.github.io](https://openlr2web.github.io/). The routes are `/`, `/tables/`, and `/game/`. The game route remains a placeholder until the game is released. The table catalog is available at `/tables/catalog.json` and the browser view at `/tables/`.
+Static GitHub Pages site: [openlr2web.github.io](https://openlr2web.github.io/). This repository publishes `/` and `/tables/`. The `/game/` route is the separate project Pages site from [OpenLR2Web/game](https://github.com/OpenLR2Web/game); the root-site workflow does not package a local game directory. The table catalog is available at `/tables/catalog.json` and the browser view at `/tables/`.
 
 ## Table catalog
 
